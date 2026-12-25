@@ -64,6 +64,10 @@ describe('effort words', () => {
     ['max never forces a family either', 'dispatch haiku max', null],
     ['level word at a line end', 'use haiku\nhigh', 'high'],
     ['level word starting the text', 'high effort please', 'high'],
+    ['a question forces nothing', 'should we use high effort?', null],
+    ['a question with a family forces nothing', 'is opus high better', null],
+    ['a request question forces', 'can you use high effort for this?', 'high'],
+    ['a clause boundary before it still forces', 'when that is done, use high effort', 'high'],
     ['empty text', '', null],
     ['no word', 'dispatch haiku agent', null],
   ]

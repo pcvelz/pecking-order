@@ -18,6 +18,9 @@ export function spawnStarting(): () => void {
   let finish = () => {}
   const pending = new Promise<void>(resolve => (finish = resolve))
   starting.add(pending)
+  // A settled spawn leaves by itself; one whose next() never returns is cleared
+  // when a first request's wait runs out (checkStart).
+  void pending.then(() => starting.delete(pending))
   return () => {
     starting.delete(pending)
     finish()
@@ -40,7 +43,9 @@ export async function checkStart(
   try {
     // Before the first read: every read of one hook call sees one moment.
     if (request.index === 0 && starting.size > 0) {
-      await Promise.race([Promise.all(starting), $.clock.sleep(2000)])
+      const inFlight = [...starting]
+      await Promise.race([Promise.all(inFlight), $.clock.sleep(2000)])
+      for (const pending of inFlight) starting.delete(pending)
     }
     const record = (await $.state.get({ plugin: 'pecking-order', key: 'start', id: request.agentId })).value
     if (record?.stopped !== undefined) return record.stopped
@@ -55,10 +60,9 @@ export async function checkStart(
     } else {
       const first = record.check as NonNullable<Check>
       const real = family ?? first.call.family
-      // Allowed because the person typed this family or effort: not judged again.
-      const lifted =
-        real === first.call.family &&
-        (first.rule === 'typedEffort' || (real !== null && first.typed.families.includes(real)))
+      // Allowed because the person named that effort: not judged again. Naming a
+      // family lifts only the family rules; decide() applies that lift itself.
+      const lifted = real === first.call.family && first.rule === 'typedEffort'
       const decision = lifted
         ? null
         : decide({ ...first.call, family: real, effort }, await loadConfig($), first.sw, first.typed)

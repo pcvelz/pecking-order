@@ -19,9 +19,10 @@ const QUESTION_WORD = new RegExp(
 // The one question that is an instruction: "can you run ...".
 const REQUEST = new RegExp(`^${FILLERS}(?:can|could)\\s+you\\s+${FILLERS}${VERB}`, 'iu')
 
-// What an instruction may hold before "agents on": fillers, a verb, and which agents.
+// What an instruction may hold before "agents on": fillers, a verb, "all" with a
+// determiner ("all the agents on ..." needs no verb), and which agents.
 const INSTRUCTION = new RegExp(
-  `^${FILLERS}(?:(?:(?:can|could)\\s+you\\s+${FILLERS})?${VERB}${DETERMINED}|(?:all\\s+(?:of\\s+)?)?)$`,
+  `^${FILLERS}(?:(?:(?:can|could)\\s+you\\s+${FILLERS})?${VERB}${DETERMINED}|(?:all\\s+(?:(?:of|the|my|our|your|these)\\s+)?)?)$`,
   'iu',
 )
 // Before a phrase of the user's own: fillers, or a request.
@@ -40,18 +41,24 @@ function clauseBefore(text: string, at: number): string {
 export const negated = (text: string, at: number): boolean => NEGATION.test(clauseBefore(text, at))
 
 // A sentence that ends in "?", or a sentence or clause that starts like a question.
+// A question word asks only when no clause boundary (`, ; :`) stands between it
+// and the phrase; "can/could you <verb> ...?" is a request, not a question.
 export function asked(text: string, at: number): boolean {
   let start = 0
+  let question = false
   for (const end of text.matchAll(SENTENCE_END)) {
     if (end.index >= at) {
-      if (end[1]?.includes('?')) return true
+      question = end[1]?.includes('?') ?? false
       break
     }
     start = end.index + end[0].length
   }
-  return [text.slice(start), clauseBefore(text, at) + text.slice(at)].some(from => {
+  const sentence = trimStart(text.slice(start))
+  if (question && !REQUEST.test(sentence)) return true
+  const broken = /[,;:\n]/.test(text.slice(start, at))
+  return [broken ? '' : sentence, clauseBefore(text, at) + text.slice(at)].some(from => {
     const words = trimStart(from)
-    return QUESTION_WORD.test(words) && !REQUEST.test(words)
+    return words !== '' && QUESTION_WORD.test(words) && !REQUEST.test(words)
   })
 }
 

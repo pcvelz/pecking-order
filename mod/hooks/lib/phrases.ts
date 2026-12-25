@@ -14,8 +14,9 @@ type Found = { at: number; phrase: NonNullable<Phrase> }
 
 const START = '(?<![\\p{L}\\p{N}_-])'
 const END = '(?![\\p{L}\\p{N}_-])'
-// "all agents on", "all subagents on", "all the agents on"; anything else is this session.
-const PREFIX = new RegExp(`${START}(all\\s+(?:the\\s+)?)?(?:sub[- ]?)?agents\\s+on(?=\\s)`, 'giu')
+// The optional words before "agents on". Saved settings only for exactly "all"
+// or "all the"; "all my agents" and anything else switch this session.
+const PREFIX = new RegExp(`${START}((?:all\\s+)?(?:(?:the|my|our|your|these)\\s+)?)?(?:sub[- ]?)?agents\\s+on(?=\\s)`, 'giu')
 // The words that may follow the name.
 const FOLLOWERS =
   /^(?:please|now|again|instead|only|and|then|because|while|until|for now|for this|for the rest|from now on|from here|this session|this time)(?![\p{L}\p{N}])/iu
@@ -89,9 +90,10 @@ export function parsePhrase(text: string, models: Record<string, LocalModel>, ex
   }
 
   for (const match of text.matchAll(PREFIX)) {
-    const phrase = named(lineFrom(text.slice(match.index + match[0].length)), match[1] !== undefined, models)
-    // "all" and "all the" belong to what stands before "agents on".
-    const said = instructed(text, match.index + (match[1]?.length ?? 0))
+    const prefix = match[1] ?? ''
+    const phrase = named(lineFrom(text.slice(match.index + match[0].length)), /^all\s+(?:the\s+)?$/iu.test(prefix), models)
+    // "all", "all the" and determiners belong to what stands before "agents on".
+    const said = instructed(text, match.index + prefix.length)
     add(match.index, phrase === null || said ? phrase : { unclear: true })
   }
 
