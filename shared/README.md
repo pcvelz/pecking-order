@@ -32,6 +32,11 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 The menu and the gate both write it. Each reads the file again, changes only its own part, writes a temporary
 file beside it and renames that into place. A reader that finds broken JSON uses its last good copy.
 
+## Folders of local runs
+
+Each local run gets a folder in `runs/`, beside the config file, with its task and settings. When the menu starts, it
+deletes the ones nothing was written to for 14 days, also when such a run is still waiting.
+
 ## Messages and help texts
 
 `messages.json` holds the block messages (one string per line), `help.json` the hover texts. After a change to
