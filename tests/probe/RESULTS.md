@@ -64,36 +64,57 @@ context window of a local model has to be set explicitly.
 
 Verdict: works
 
-## 2. The command in PowerShell on a Windows runner
+## 2. The command on a Windows runner
 
-**Question:** does the design's command line run in `pwsh` on a GitHub Windows
-runner and reach a server, with a user folder with and without a space?
+**Question:** does the handed-over line run on a GitHub Windows runner and reach
+a server, in Git Bash and in PowerShell, with a user folder with and without a
+space? The line starts with the quoted full path of the program (see probe 1).
 
-**Command** (in `.github/workflows/probe-windows.yml`, against
-`tests/probe/stub.mjs`):
-
-```
-claude -p "Read $task and do what it says." --agent general-purpose --model stub-model
-  --settings "$settings" --session-id $session --strict-mcp-config --permission-mode default
-```
-
-**Output:** the workflow has not run yet, so there is no result from Windows. The
-workflow and stub are written and pass `actionlint`, but are not yet committed or
-pushed.
-
-Checked on macOS only, with the same stub and command line, a `HOME` containing a
-space, an empty environment and no Anthropic login:
+**Command** (`.github/workflows/probe-windows.yml`, against
+`tests/probe/stub.mjs`), with forward slashes in every path and no Anthropic
+login:
 
 ```
+Git Bash:    "<full path>" -p "Read <task.md> and do what it says." <rest>
+PowerShell:  & "<full path>" -p "Read <task.md> and do what it says." <rest>
+
+<rest> = --agent general-purpose --model stub-model --settings "<settings.json>"
+         --session-id <uuid> --strict-mcp-config --permission-mode default
+```
+
+`<full path>` was
+`C:/npm/prefix/node_modules/@anthropic-ai/claude-code/bin/claude.exe`, the
+program the npm package installs.
+
+**Output**, all four jobs green on the first run (Claude Code 2.1.358). The space
+variant in Git Bash:
+
+```
+line: "C:/npm/prefix/.../claude.exe" -p "Read D:/a/_temp/po user/.claude/pecking-order/task.md and do what it says." ...
+--- output (exit 0) ---
+[claude-code:unrecognized_model] {"model":"stub-model","query_source":"sdk"}
 WIN-OK
-exit 0
-stub listening on 18555
-REQUEST POST /v1/messages?beta=true model=stub-model auth=Bearer local
+REQUEST POST /v1/messages?beta=true model=stub-model auth=***
+PROMPT Read D:/a/_temp/po user/.claude/pecking-order/task.md and do what it says.
+PROBE-PASS
 ```
 
-**For the design:** nothing is known about Windows yet.
+| Shell | Folder | Exit | Reply | Prompt arrived whole | Job |
+|---|---|---|---|---|---|
+| Git Bash | `pouser` | 0 | WIN-OK | yes | pass |
+| Git Bash | `po user` | 0 | WIN-OK | yes | pass |
+| PowerShell | `pouser` | 0 | WIN-OK | yes | pass |
+| PowerShell | `po user` | 0 | WIN-OK | yes | pass |
 
-Verdict: open
+(`auth=***` is GitHub masking the log. The job passes only when the request
+carried the token from the settings file.)
+
+**For the design:** one line works in both shells when every path is quoted and
+written with forward slashes; only PowerShell needs `&` in front. Not tested:
+backslash paths, a `.cmd` or `.ps1` shim as the program, non-English letters in
+the folder, and a shell started by Claude Code itself.
+
+Verdict: works
 
 ## 3. `agent.spawn` for Workflow agents and teammates
 
