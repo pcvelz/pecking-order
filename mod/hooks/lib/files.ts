@@ -2,6 +2,7 @@
 import type { EngineInterface } from 'claude-code'
 import { DEFAULT_CONFIG } from '../generated/contracts'
 import { parseConfig } from './config'
+import { notice } from './messages'
 import type { Config } from './types'
 
 export async function claudeDir($: EngineInterface): Promise<string> {
@@ -49,28 +50,41 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   const warned = await $.state.get({ plugin: 'pecking-order', key: 'warned' })
   if (!warned.value) {
     await $.state.set({ plugin: 'pecking-order', key: 'warned' }, true)
-    $.ui.toast('Pecking Order cannot read config.json. The default limits apply.')
+    $.ui.toast(notice('defaults'))
   }
   return DEFAULT_CONFIG
 }
 
-// Reads the file again, lets `plan` change it, and writes it unless someone else did meanwhile.
-export async function changeConfig(
-  $: EngineInterface,
-  plan: (base: Config) => { config: Config | null; notice: string },
-): Promise<string> {
+type Plan = (base: Config) => { config: Config | null; notice: string }
+
+// Whether what is in the file now already holds our change.
+function holds(text: string | null, ours: Config, plan: Plan): boolean {
+  const now = text === null ? null : parseConfig(text)
+  if (now === null) return false
+  if ((now.allAgentsAt ?? 0) > (ours.allAgentsAt ?? 0)) return true // a later phrase wins
+  const again = plan(now).config
+  return again !== null && JSON.stringify(again) === JSON.stringify(now)
+}
+
+// Reads the file again, lets `plan` change it, and writes it. A change made meanwhile is
+// kept; one that overwrites ours is seen when reading back, and ours is applied to it.
+export async function changeConfig($: EngineInterface, plan: Plan): Promise<string> {
   const path = `${await dataDir($)}/config.json`
   const tmp = `${path}.${await $.session.id()}.tmp`
+  let renamed = false
   for (let attempt = 0; attempt <= 3; attempt++) {
     const before = await readIfThere($, path)
     const base = before === null ? DEFAULT_CONFIG : parseConfig(before)
-    if (base === null) return 'config.json cannot be read. Nothing changed.'
-    const { config, notice } = plan(base)
-    if (config === null) return notice
-    await $.fs.write(tmp, `${JSON.stringify(config, null, 2)}\n`)
+    if (base === null) return notice('unreadable')
+    const planned = plan(base)
+    if (planned.config === null) return planned.notice
+    const text = `${JSON.stringify(planned.config, null, 2)}\n`
+    await $.fs.write(tmp, text)
     if ((await readIfThere($, path)) !== before) continue
     await $.fs.rename(tmp, path)
-    return notice
+    renamed = true
+    const after = await readIfThere($, path)
+    if (after === text || holds(after, planned.config, plan)) return planned.notice
   }
-  return 'config.json kept changing while it was being saved. Nothing changed.'
+  return notice(renamed ? 'overwritten' : 'changing')
 }

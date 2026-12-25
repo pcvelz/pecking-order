@@ -3,6 +3,7 @@ export type PeckingOrderLoop = { model: string; effort: string | null }
 
 declare module 'claude-code' {
   interface PluginState {
-    'pecking-order': { loop: StateFamily<PeckingOrderLoop>; warned: boolean }
+    // source: where each agent type comes from, as Claude Code offers it
+    'pecking-order': { loop: StateFamily<PeckingOrderLoop>; source: StateFamily<string>; warned: boolean }
   }
 }

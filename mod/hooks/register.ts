@@ -4,7 +4,8 @@ import { FAMILY_LABEL } from './generated/contracts'
 import { note, noteGate, noteUsage } from './lib/activity'
 import { judge, showStatus, typedMessage } from './lib/gate'
 import { prepareLocal } from './lib/local-run'
-import { localDeny, render, titleOf } from './lib/messages'
+import { localDeny, notice, render, titleOf } from './lib/messages'
+import { effortOf } from './lib/rules'
 
 const TYPED = ['composer', 'bridge', 'sdk']
 
@@ -27,16 +28,23 @@ export const register: Register = on => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    const loop = { model: e.model, effort: typeof e.effort === 'string' ? e.effort : null }
+    const loop = { model: e.model, effort: effortOf(e.effort) }
     await $.state.set({ plugin: 'pecking-order', key: 'loop', id: e.agentId ?? 'main' }, loop)
     return yield* next(e)
   })
 
+  // Where each agent type comes from, as Claude Code offers it.
+  on('agent.offer', async ($, e, next) => {
+    await $.state.set({ plugin: 'pecking-order', key: 'source', id: e.agent }, e.source)
+    return next(e)
+  })
+
   on('prompt.submit', async ($, e, next) => {
-    if (TYPED.includes(e.origin?.kind ?? '')) await typedMessage($, e.text)
+    const origin = e.origin?.kind ?? ''
+    if (TYPED.includes(origin)) await typedMessage($, e.text, origin)
     return next(e)
   }).catch(($, e, next) => {
-    $.ui.toast('Pecking Order could not handle this message.')
+    $.ui.toast(notice('failed'))
     return next(e)
   })
 
@@ -85,9 +93,10 @@ export const register: Register = on => {
     return { deny }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: render('gateFailed') }))
 
-  // Every other way a subagent starts: judged on model only.
+  // Every other way a subagent starts, another mod's included: judged on model only.
+  // Left alone: a resumed run, and a fork the person starts (no tool call).
   on('agent.spawn', async ($, e, next) => {
-    if (e.resume || (!e.tool_use_id && !e.workflow)) return next(e)
+    if (e.resume || (e.fork && !e.tool_use_id)) return next(e)
     const asFork = passed.get(e.tool_use_id)
     if (asFork !== undefined && (asFork || !e.fork)) return next(e)
 

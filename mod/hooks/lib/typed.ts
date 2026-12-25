@@ -1,5 +1,6 @@
 import { MESSAGES } from '../generated/contracts'
 import { FAMILIES } from './config'
+import { NOTICES } from './messages'
 import type { Typed } from './rules'
 import type { Effort } from './types'
 
@@ -12,10 +13,12 @@ function linePattern(line: string): string {
     .filter(part => part !== '')
     .map(part => (/^\s+$/.test(part) ? '\\s+' : /^\{\w+\}$/.test(part) ? '[^\\n]*?' : escape(part)))
     .join('')
+    .replace(/\\\.$/, '\\.(?!\\w)') // a value may hold a dot itself
 }
 
-// Every line of every message; the line that introduces a command takes the command with it.
-const OWN_TEXT: RegExp[] = Object.values(MESSAGES).flatMap(lines =>
+// Every line of every message, notice and status line; the line that introduces a
+// command takes the command with it.
+const OWN_TEXT: RegExp[] = [...Object.values(MESSAGES), ...Object.values(NOTICES).map(line => [line])].flatMap(lines =>
   lines.flatMap((line, i) => {
     if (line === '{command}') return []
     const command = lines[i + 1] === '{command}' ? '(?:[^\\n]*\\n[^\\n]*)' : ''
@@ -38,23 +41,33 @@ const word = (pattern: string) => new RegExp(`${BEFORE}(?:${pattern})${AFTER}`, 
 const LEVELS = ['low', 'medium', 'high', 'xhigh'] as const // max never forces
 const LEVEL = `(?:${LEVELS.join('|')})`
 const LIST = `${LEVEL}(?:\\s*(?:,|/|or|and)\\s*${LEVEL})*`
-const NOUN = '(?:effort|thinking|reasoning|think)'
+const NOUN = '(?:effort|thinking|reasoning)'
 const FAMILY = `(?:${FAMILIES.join('|')})`
 const SEP = '[\\s:=]+'
-const FAMILY_SEP = '(?:[\\s:=]+(?:at|on|to|with|for))?[\\s:=]+'
+// What may follow "opus high": the end, punctuation, or a word that keeps the effort sense.
+const FOLLOWS =
+  '(?=[ \\t]*(?:$|\\n)|[ \\t]*[^\\p{L}\\p{N}\\s_-]|\\s+-\\s' +
+  `|\\s+(?:effort|thinking|reasoning|subagents?|agents?|please|for|and|to)${AFTER})`
 
 // A level counts in its effort sense only.
 const EFFORT_SENSE = [
-  `${NOUN}${SEP}${LIST}`,
+  `${NOUN}${SEP}(?:at${SEP})?${LIST}`,
   `${LIST}${SEP}${NOUN}`,
-  `${FAMILY}${FAMILY_SEP}${LIST}`,
-  `${LIST}${SEP}${FAMILY}`,
-  'xhigh',
+  `${FAMILY}\\s+(?:(?:at|on)\\s+)?${LIST}${FOLLOWS}`,
 ].map(pattern => new RegExp(`${BEFORE}(?:${pattern})${AFTER}`, 'giu'))
 const WHOLE_PROMPT = new RegExp(`^\\s*(${LEVEL})\\s*[.!]*\\s*$`, 'i')
+const QUESTION = /\?["'”’)\]]*\s*$/
+
+// "xhigh" is no English word, so it counts on its own, except in a question.
+const bareXhigh = (text: string) =>
+  text.split(/(?<=[.!?])\s+|\n+/).some(sentence => !QUESTION.test(sentence) && word('xhigh').test(sentence))
 
 function typedEffort(text: string): Effort | null {
-  const found = [...EFFORT_SENSE.flatMap(pattern => text.match(pattern) ?? []), WHOLE_PROMPT.exec(text)?.[1] ?? '']
+  const found = [
+    ...EFFORT_SENSE.flatMap(pattern => text.match(pattern) ?? []),
+    WHOLE_PROMPT.exec(text)?.[1] ?? '',
+    bareXhigh(text) ? 'xhigh' : '',
+  ]
   const words = found.join(' ').toLowerCase().split(/[^a-z]+/)
   const levels = LEVELS.filter(level => words.includes(level))
   return levels.length === 1 ? levels[0]! : null

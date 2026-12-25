@@ -1,11 +1,38 @@
 import { FAMILY_LABEL, MESSAGES, SERVER_LABEL } from '../generated/contracts'
 import type { Config, Family, LocalResult, MessageKey } from './types'
 
+// The toasts and status lines. Kept together, so a pasted copy can be recognised.
+export const NOTICES = {
+  sessionLocal: 'This session: all subagents go to {model}.',
+  sessionClaude: 'This session: local subagents are off.',
+  statusLocal: 'Subagents: {model} (this session). Type "agents on claude" to undo.',
+  statusClaude: 'Subagents: Claude only (this session). Type "agents on <model>" to switch.',
+  ambiguous: 'That name matches more than one model: {models}. Nothing changed.',
+  unclear: 'Not switched. To switch, write it as: agents on <name>',
+  noProvider: 'No local AI provider is set. Pick one in Pecking Order.',
+  allNotTyped: '"all agents on ..." only counts when you type it yourself. Nothing changed.',
+  savedLocal: 'Saved for every session: all subagents go to {model}.',
+  savedClaude: 'Saved for every session: local subagents are off.',
+  savedProfile: 'Saved for every session: the {profile} profile is on.',
+  serverSilent: 'The local server is not responding. Nothing changed.',
+  notOffered: 'No local model that is offered now for {rows}. Pick one in Pecking Order. Nothing changed.',
+  unreadable: 'config.json cannot be read. Nothing changed.',
+  changing: 'config.json kept changing while it was being saved. Nothing changed.',
+  overwritten: 'config.json kept changing while it was being saved. Check the setting in Pecking Order.',
+  defaults: 'Pecking Order cannot read config.json. The default limits apply.',
+  failed: 'Pecking Order could not handle this message.',
+}
+
+const fill = (line: string, vars: Record<string, string>) =>
+  line.replace(/\{(\w+)\}/g, (all, name: string) => vars[name] ?? all)
+
+export const notice = (key: keyof typeof NOTICES, vars: Record<string, string> = {}): string => fill(NOTICES[key], vars)
+
 // The block text of a key. With an empty {resume} the follow-up line is left out.
 export function render(key: MessageKey, vars: Record<string, string> = {}): string {
   return MESSAGES[key]
     .filter(line => !(line.includes('{resume}') && vars.resume === ''))
-    .map(line => line.replace(/\{(\w+)\}/g, (all, name: string) => vars[name] ?? all))
+    .map(line => fill(line, vars))
     .join('\n')
 }
 
@@ -18,7 +45,7 @@ export function localDeny(route: { via: 'switch' | 'row'; model: string }, resul
   const vars = {
     family: FAMILY_LABEL[family],
     model: titleOf(config, route.model),
-    server: kind === 'none' ? 'local' : SERVER_LABEL[kind],
+    server: kind === 'none' ? '' : SERVER_LABEL[kind], // no call is routed without a provider
     url,
   }
   switch (result.kind) {
@@ -40,16 +67,9 @@ export function localDeny(route: { via: 'switch' | 'row'; model: string }, resul
 
 export function statusText(config: Config, target: string | null): string | undefined {
   if (target === null) return undefined
-  return target === 'claude'
-    ? 'Subagents: Claude only (this session). Type "agents on <model>" to switch.'
-    : `Subagents: ${titleOf(config, target)} (this session). Type "agents on claude" to undo.`
+  return target === 'claude' ? notice('statusClaude') : notice('statusLocal', { model: titleOf(config, target) })
 }
 
 export function sessionNotice(config: Config, target: string): string {
-  return target === 'claude'
-    ? 'This session: local subagents are off.'
-    : `This session: all subagents go to ${titleOf(config, target)}.`
+  return target === 'claude' ? notice('sessionClaude') : notice('sessionLocal', { model: titleOf(config, target) })
 }
-
-export const ambiguousNotice = (titles: string[]): string =>
-  `That name matches more than one model: ${titles.join(', ')}. Nothing changed.`

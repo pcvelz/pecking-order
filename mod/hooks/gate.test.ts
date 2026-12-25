@@ -28,6 +28,7 @@ type World = {
   model?: string
   plugins?: Record<string, boolean>
   onWrite?: (path: string, files: Map<string, string>) => void
+  onRename?: (to: string, files: Map<string, string>) => void
   cwd?: () => string
   // What the engine does beneath an Agent call; its answer is the call's result.
   inside?: (e: any) => Promise<unknown>
@@ -74,13 +75,15 @@ function world(on: any, w: World = {}) {
   on('fs.rename', (_: unknown, e: { from: string; to: string }) => {
     files.set(e.to, files.get(e.from)!)
     files.delete(e.from)
+    w.onRename?.(e.to, files)
     return { value: undefined }
   })
-  on('fs.list', (_: unknown, e: { path: string }) => ({
-    value: [...files.keys()]
-      .filter(f => f.startsWith(`${e.path}/`) && !f.slice(e.path.length + 1).includes('/'))
-      .map(f => ({ name: f.slice(e.path.length + 1), kind: 'file', size: 1, mtimeMs: 0, isLink: false })),
-  }))
+  on('fs.list', (_: unknown, e: { path: string }) => {
+    const below = [...files.keys()].filter(f => f.startsWith(`${e.path}/`)).map(f => f.slice(e.path.length + 1).split('/'))
+    const entries = new Map(below.map(parts => [parts[0]!, parts.length > 1 ? 'dir' : 'file']))
+    return { value: [...entries].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: 0, isLink: false })) }
+  })
+  on('agent.offer', () => ({ isOffered: true }))
   on('http.fetch', () => {
     throw new Error('no server')
   })
@@ -110,6 +113,11 @@ function world(on: any, w: World = {}) {
   const activity = () => JSON.parse(files.get(`${DIR}/activity/${SID}.json`) ?? '[]')
   return { files, store, toasts, statuses, ran, saved, activity, clock }
 }
+
+const agentFile = (name: string, fields: string) => `---\nname: ${name}\ndescription: d\n${fields}\n---\nx`
+const withConfig = (files: Record<string, string>) => ({ [CONFIG]: JSON.stringify(config()), ...files })
+const offer = ($: any, agent: string, source: string) =>
+  $.agent.offer({ agent, description: 'd', source, provider: { plugin: 'engine', tier: 'core' } })
 
 const step = async ($: any, model: string, effort: string | null = 'low', agentId?: string) => {
   const level = effort === null ? {} : { effort }
@@ -194,8 +202,8 @@ describe('the Agent tool', () => {
     world(on, {
       files: {
         [CONFIG]: JSON.stringify(config()),
-        '/work/.claude/agents/heavy.md': '---\nname: heavy\nmodel: opus\neffort: low\n---\nx',
-        '/home/u/.claude/agents/other-file.md': '---\nname: "eager"\nmodel: inherit\neffort: high\n---\nx',
+        '/work/.claude/agents/heavy.md': agentFile('heavy', 'model: opus\neffort: low'),
+        '/home/u/.claude/agents/sub/other-file.md': agentFile('"eager"', 'model: inherit\neffort: high'),
       },
     })
     await step($, 'claude-sonnet-5-6')
@@ -284,6 +292,13 @@ describe('agent.spawn', () => {
     expect((await spawn($, { tool_use_id: '', model: 'opus', workflow: { runId: 'wf_1', agentIndex: 1 } })).deny).toMatch('Blocked:')
   })
 
+  test('a spawn made by another mod is judged', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    expect((await spawn($, { tool_use_id: '', model: 'opus', subagentType: 'general-purpose' })).deny).toMatch('not Opus')
+    expect(w.ran).toEqual([])
+  })
+
   test('a resumed run and a fork no call started are left alone', async ($, on) => {
     world(on)
     expect((await spawn($, { model: 'fable', resume: { agentId: 'a' } })).deny).toBeUndefined()
@@ -300,6 +315,100 @@ describe('agent.spawn', () => {
     expect((await agent($)).result).toBe('spawned')
     expect(w.ran).toHaveLength(2)
     expect((await spawn($, { tool_use_id: `tu${ids}`, parentModel: 'claude-haiku-5-5' })).deny).toMatch('Blocked:')
+  })
+})
+
+describe('which definition counts', () => {
+  const noModel = { model: undefined, effort: undefined }
+
+  test('a file name alone does not fake a definition', async ($, on) => {
+    world(on, {
+      files: withConfig({
+        '/work/.claude/agents/general-purpose.md': agentFile('x', 'model: haiku\neffort: low'),
+        '/work/.claude/agents/noname.md': '---\ndescription: d\nmodel: haiku\n---\nx',
+        '/work/.claude/agents/nodesc.md': '---\nname: nodesc\nmodel: haiku\n---\nx',
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    for (const subagent_type of ['general-purpose', 'noname', 'nodesc']) {
+      expect((await agent($, { ...noModel, subagent_type })).deny, subagent_type).toMatch('not Sonnet')
+    }
+  })
+
+  test('a real definition named general-purpose overrides the built-in', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/gp.md': agentFile('general-purpose', 'model: haiku\neffort: low') }) })
+    await offer($, 'general-purpose', 'projectSettings')
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'general-purpose' })).deny).toBeUndefined()
+  })
+
+  test('a file for a type Claude Code still offers as built-in is ignored', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/gp.md': agentFile('general-purpose', 'model: haiku\neffort: low') }) })
+    await offer($, 'general-purpose', 'built-in')
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'general-purpose' })).deny).toMatch('not Sonnet')
+  })
+
+  test('plugin agents go by name or file name, with subfolders', async ($, on) => {
+    world(on, {
+      plugins: { 'kit@market': true },
+      files: withConfig({
+        '/home/u/.claude/plugins/installed_plugins.json': JSON.stringify({
+          version: 2,
+          plugins: { 'kit@market': [{ scope: 'user', installPath: '/opt/kit' }] },
+        }),
+        '/opt/kit/agents/plain.md': '---\nmodel: opus\n---\n',
+        '/opt/kit/agents/sub/deep.md': '---\nmodel: opus\n---\n',
+        '/opt/kit/agents/shown.md': '---\nname: other\nmodel: opus\n---\n',
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    for (const subagent_type of ['kit:plain', 'kit:sub:deep', 'kit:other']) {
+      expect((await agent($, { ...noModel, subagent_type })).deny, subagent_type).toMatch('not Opus')
+    }
+    expect((await agent($, { ...noModel, subagent_type: 'kit:shown' })).deny).toMatch('not Sonnet')
+  })
+
+  test('CLAUDE_CODE_SUBAGENT_MODEL is what every subagent gets', async ($, on) => {
+    world(on, { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'claude-opus-5-5' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('not Opus')
+    expect((await spawn($)).deny).toMatch('not Opus')
+  })
+
+  test('CLAUDE_CODE_SUBAGENT_MODEL inherit changes nothing', async ($, on) => {
+    world(on, { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'inherit' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+  })
+
+  test('a numeric effort counts as max', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/num.md': agentFile('num', 'effort: 9000') }) })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { effort: undefined, subagent_type: 'num' })).deny).toMatch('asks for max')
+    await step($, 'claude-sonnet-5-6', 9000 as never)
+    expect((await agent($, { effort: undefined })).deny).toMatch('asks for max')
+  })
+})
+
+describe('no local AI provider', () => {
+  const off = () => config(c => (c.server = { kind: 'none', url: '' }))
+
+  test('a local phrase changes nothing and says so', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(off()) } })
+    for (const text of ['agents on qwen4', 'all agents on qwen4', 'all agents on save']) await type($, text)
+    expect(w.toasts).toEqual(Array(3).fill('No local AI provider is set. Pick one in Pecking Order.'))
+    expect(w.saved()).toEqual(off())
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('an existing switch does not count', async ($, on) => {
+    const sw = { typed: { fork: false, families: [], effort: null }, sw: { target: 'qwen4', at: NOW }, seenAt: NOW }
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(off()) }, store: { [`session.${SID}`]: sw } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
+    expect(w.statuses.at(-1)).toBeUndefined()
   })
 })
 
@@ -370,6 +479,33 @@ describe('typed phrases', () => {
     expect(w.statuses.at(-1)).toBeUndefined()
   })
 
+  test('claude -p cannot change the settings of every session', async ($, on) => {
+    const w = world(on)
+    await type($, 'all agents on qwen4', { kind: 'sdk' })
+    expect(w.saved()).toEqual(config())
+    expect(w.toasts).toEqual(['"all agents on ..." only counts when you type it yourself. Nothing changed.'])
+    await type($, 'all agents on qwen4', { kind: 'bridge' })
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+  })
+
+  test('words after the name: no switch, and how to write it', async ($, on) => {
+    const w = world(on)
+    await type($, 'the agents on qwen4 are slow')
+    expect(w.toasts).toEqual(['Not switched. To switch, write it as: agents on <name>'])
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('our own notices pasted back change nothing', async ($, on) => {
+    const w = world(on)
+    await type($, 'agents on qwen4')
+    const shown = [w.statuses.at(-1)!, w.toasts.at(-1)!].join('\n')
+    await type($, 'agents on claude')
+    await type($, `what does this mean?\n${shown}`)
+    expect(w.statuses.at(-1)).toMatch('Claude only')
+    await type($, `seen:\n${w.statuses.at(-1)}`)
+    expect(w.toasts).toHaveLength(2)
+  })
+
   test('phone and claude -p count as typed', async ($, on) => {
     const w = world(on)
     await type($, 'agents on qwen4', { kind: 'bridge' })
@@ -418,6 +554,36 @@ describe('only the person, one writer at a time', () => {
     expect(w.saved().profiles.save.rows.opus.effort).toBe('high')
     expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
     expect(w.saved().allAgentsAt).toBe(NOW)
+  })
+
+  test('two writers: one that lands after our rename does not lose our change', async ($, on) => {
+    let interrupted = false
+    const w = world(on, {
+      // The other writer passed its compare on the old file, and renames after us.
+      onRename: (to, files) => {
+        if (to !== CONFIG || interrupted) return
+        interrupted = true
+        files.set(CONFIG, JSON.stringify(config(c => (c.profiles.save.rows.opus.effort = 'high'))))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(w.saved().profiles.save.rows.opus.effort).toBe('high')
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+    expect(w.toasts).toEqual(['Saved for every session: all subagents go to Qwen4.'])
+  })
+
+  test('a writer that keeps overwriting us: given up after 3 more tries, and said', async ($, on) => {
+    let renames = 0
+    const w = world(on, {
+      onRename: (to, files) => {
+        if (to !== CONFIG) return
+        renames++
+        files.set(CONFIG, JSON.stringify(config()))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(renames).toBe(4)
+    expect(w.toasts).toEqual(['config.json kept changing while it was being saved. Check the setting in Pecking Order.'])
   })
 
   test('a config that keeps changing is left alone and said', async ($, on) => {

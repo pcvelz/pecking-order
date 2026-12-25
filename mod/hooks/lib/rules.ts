@@ -24,6 +24,13 @@ export function familyOf(model: string | null | undefined): Family | null {
   return FAMILIES.find(family => name.includes(family)) ?? null
 }
 
+// A level as it is named; a number counts as the highest.
+export function effortOf(value: unknown): Effort | null {
+  if (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value))) return 'max'
+  const level = typeof value === 'string' ? (value.toLowerCase() as Effort) : undefined
+  return level !== undefined && level !== 'none' && EFFORTS.includes(level) ? level : null
+}
+
 // Local only when both say so: a paid session must not slip through here.
 export function isLocalSession(model: string, baseUrl: string | undefined): boolean {
   if (familyOf(model) !== null || !baseUrl) return false
@@ -35,8 +42,9 @@ export function isLocalSession(model: string, baseUrl: string | undefined): bool
   }
 }
 
-// The switch counts unless an "all agents on" phrase came after it.
+// The switch counts unless an "all agents on" phrase came after it, or there is no local provider.
 export function activeSwitch(sw: SessionSwitch, config: Config): string | null {
+  if (config.server.kind === 'none') return null
   return sw !== null && (config.allAgentsAt === null || sw.at >= config.allAgentsAt) ? sw.target : null
 }
 
@@ -71,10 +79,12 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
     return { verdict: 'local', via: 'row', model: row.local }
   }
 
-  // 5. Lower models only. An unknown caller is the lowest one.
-  const caller = call.caller ?? 'haiku'
-  if (profile.onlyLowerModels && !named && rank(family) >= rank(caller)) {
-    return block('notLower', { caller: FAMILY_LABEL[caller], family: FAMILY_LABEL[family] })
+  // 5. Lower models only. Nothing is known to be lower than an unknown caller.
+  if (profile.onlyLowerModels && !named) {
+    if (call.caller === null) return block('gateFailed')
+    if (rank(family) >= rank(call.caller)) {
+      return block('notLower', { caller: FAMILY_LABEL[call.caller], family: FAMILY_LABEL[family] })
+    }
   }
 
   // 6. Effort "none": naming the family allows it, up to low.

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DEFAULT_CONFIG } from './generated/contracts'
-import { decide, isLocalSession, type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
+import { decide, effortOf, isLocalSession,type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
 import type { Config, Effort, Family } from './lib/types'
 
 const FAMILIES: Family[] = ['haiku', 'sonnet', 'opus', 'fable']
@@ -55,6 +55,12 @@ describe('rule 1: a session on a local model', () => {
   })
 })
 
+test('effortOf: levels as they are, a number is max', () => {
+  expect(['low', 'HIGH', 'max'].map(effortOf)).toEqual(['low', 'high', 'max'])
+  expect([1, 9000, '5000'].map(effortOf)).toEqual(['max', 'max', 'max'])
+  expect(['none', 'huge', '', null, undefined].map(effortOf)).toEqual([null, null, null, null, null])
+})
+
 describe('rule 2: forks', () => {
   const fork = { type: 'fork', family: 'fable' as const, effort: 'max' as const }
 
@@ -86,6 +92,10 @@ describe('rule 3: the session switch', () => {
 
   test('a typed family passes it and is judged as Claude', () => {
     expect(verdict(run({ family: 'haiku' }, { families: ['haiku'] }, sw))).toBe('allow')
+  })
+
+  test('does not count without a provider', () => {
+    expect(verdict(run({}, {}, sw, config(c => (c.server = { kind: 'none', url: '' }))))).toBe('allow')
   })
 
   test('a typed family still meets the row route', () => {
@@ -146,9 +156,9 @@ describe('rule 5: lower models only', () => {
     expect(verdict(run({ caller: 'sonnet', family: 'sonnet' }, {}, null, c))).toBe('allow')
   })
 
-  test('an unknown caller is the lowest one, so everything is blocked', () => {
+  test('an unknown caller blocks everything, without naming a model for it', () => {
     for (const family of [...FAMILIES, null]) {
-      expect(verdict(run({ caller: null, family })), String(family)).toBe('notLower')
+      expect(run({ caller: null, family }), String(family)).toEqual({ verdict: 'block', message: 'gateFailed', vars: {} })
     }
   })
 
