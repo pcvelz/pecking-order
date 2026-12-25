@@ -83,6 +83,9 @@ export const register: Register = on => {
     let verdict: 'block' | 'local' = 'block'
     if (decision.verdict === 'block') {
       deny = render(decision.message, decision.vars)
+    } else if (decision.verdict === 'local' && e.isolation === 'worktree') {
+      // A local run works in the folder of the session, so it cannot get its own worktree.
+      deny = render('localNoWorktree', { family: FAMILY_LABEL[family], model: titleOf(config, decision.model) })
     } else {
       const result = Object.hasOwn(config.localModels, decision.model)
         ? await prepareLocal($, {

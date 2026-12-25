@@ -252,6 +252,23 @@ describe('the Agent tool', () => {
     expect(w.activity()).toHaveLength(1)
   })
 
+  test('a local call that asks for its own worktree is blocked', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($, { isolation: 'worktree' })
+    expect(r.deny).toBe(render('localNoWorktree', { family: 'Haiku', model: 'Qwen4' }))
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'block', text: 'Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.' },
+    ])
+  })
+
+  test('the same call without isolation still goes to the local route', async ($, on) => {
+    world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4')
+  })
+
   test('a session on a local model is allowed everything', async ($, on) => {
     const w = world(on, { env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:18170' }, files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'qwen-35b')
@@ -301,6 +318,17 @@ describe('agent.spawn', () => {
     const expected = render('workflowLocal', { family: 'Haiku', model: 'Qwen4' })
     expect((await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).deny).toBe(expected)
     expect((await spawn($, { isTeammate: true, name: 'scout' })).deny).toBe(expected)
+  })
+
+  test('a kept type stays on Claude at spawn', async ($, on) => {
+    const kept = config(c => {
+      c.keepOnClaude = ['workflow-subagent']
+      c.profiles.normal.rows.haiku.local = 'qwen4'
+    })
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(kept) } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await spawn($)).deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
   })
 
   test('a Workflow agent without a tool call id is judged too', async ($, on) => {

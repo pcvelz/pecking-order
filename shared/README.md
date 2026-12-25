@@ -25,6 +25,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `localModels.<key>.runCommand`: replaces the built-in command, with `{task}` and `{model}` filled in; null for the built-in one.
 - `extraPhrases.on`: your own whole phrases that switch a session to a model, as `"phrase": "<key in localModels>"`.
 - `extraPhrases.off`: your own whole phrases that work like `agents on claude`.
+- `keepOnClaude`: agent types that are never sent to a local model, for example agents that need a browser. Optional.
 
 ## Writing the file
 

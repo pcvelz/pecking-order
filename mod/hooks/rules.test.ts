@@ -132,6 +132,35 @@ describe('rule 4: the row', () => {
   })
 })
 
+describe('keepOnClaude: agent types that stay on Claude', () => {
+  const kept = config(c => {
+    c.keepOnClaude = ['browser-driver']
+    c.profiles.normal.rows.haiku.local = 'qwen4'
+  })
+
+  test('a kept type skips the row and is judged as Claude', () => {
+    expect(verdict(run({ type: 'browser-driver', effort: 'medium' }, {}, null, kept))).toBe('allow')
+    expect(verdict(run({ type: 'browser-driver', effort: 'high' }, {}, null, kept))).toBe('effortTooHigh')
+  })
+
+  test('a kept type skips the session switch', () => {
+    expect(verdict(run({ type: 'browser-driver', effort: 'low' }, {}, { target: 'qwen4', at: 5 }, kept))).toBe('allow')
+  })
+
+  test('a type that is not in the list still goes to the local model', () => {
+    expect(verdict(run({ type: 'other', effort: 'low' }, {}, null, kept))).toBe('local:row:qwen4')
+    expect(verdict(run({ type: 'other', effort: 'low' }, {}, { target: 'qwen4', at: 5 }, kept))).toBe('local:switch:qwen4')
+  })
+
+  test('workflow-subagent in the list is allowed at spawn', () => {
+    const c = config(c => {
+      c.keepOnClaude = ['workflow-subagent']
+      c.profiles.normal.rows.haiku.local = 'qwen4'
+    })
+    expect(verdict(run({ via: 'spawn', type: 'workflow-subagent', effort: null }, {}, null, c))).toBe('allow')
+  })
+})
+
 describe('rule 5: lower models only', () => {
   test('allows only a strictly lower family, and never Fable', () => {
     for (const caller of FAMILIES) {

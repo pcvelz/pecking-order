@@ -39,7 +39,8 @@
         "on": { "type": "object", "additionalProperties": { "type": "string" } },
         "off": { "type": "array", "items": { "type": "string" } }
       }
-    }
+    },
+    "keepOnClaude": { "type": "array", "items": { "type": "string" } }
   },
   "definitions": {
     "profile": {

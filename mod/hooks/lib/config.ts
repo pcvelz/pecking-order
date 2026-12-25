@@ -18,11 +18,12 @@ const orNull = (check: Check): Check => value => value === null || check(value)
 const listOf = (check: Check): Check => value => Array.isArray(value) && value.every(check)
 const mapOf = (check: Check): Check => value => isObject(value) && Object.values(value).every(check)
 
-// Exactly these keys, each passing its check.
-const shape = (checks: Record<string, Check>): Check => value =>
+// Exactly these keys, each passing its check; the optional ones may be absent.
+const shape = (checks: Record<string, Check>, optional: Record<string, Check> = {}): Check => value =>
   isObject(value) &&
-  Object.keys(value).every(key => Object.hasOwn(checks, key)) &&
-  Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]))
+  Object.keys(value).every(key => Object.hasOwn(checks, key) || Object.hasOwn(optional, key)) &&
+  Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key])) &&
+  Object.entries(optional).every(([key, check]) => !Object.hasOwn(value, key) || check(value[key]))
 
 const row = shape({ effort: oneOf(...EFFORTS), local: orNull(isString), lastLocal: orNull(isString) })
 const profile = shape({
@@ -47,7 +48,7 @@ const config = shape({
   localModels: value =>
     mapOf(localModel)(value) && !['claude', 'save', 'normal'].some(key => Object.hasOwn(value as object, key)),
   extraPhrases: shape({ on: mapOf(isString), off: listOf(isString) }),
-})
+}, { keepOnClaude: listOf(isString) })
 
 /** null when the text is broken or does not follow shared/config.schema.json. */
 export function parseConfig(text: string): Config | null {

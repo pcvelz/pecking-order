@@ -70,12 +70,15 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   const named = typed.families.includes(family)
   const target = activeSwitch(sw, config)
 
+  // Agent types that stay on Claude skip the switch and the row.
+  const kept = call.type !== null && (config.keepOnClaude ?? []).includes(call.type)
+
   // 3. The session switch.
-  if (target !== null && target !== 'claude' && !named) return { verdict: 'local', via: 'switch', model: target }
+  if (!kept && target !== null && target !== 'claude' && !named) return { verdict: 'local', via: 'switch', model: target }
 
   // 4. The row's local model.
   const row = profile.rows[family]
-  if (row.local !== null && target !== 'claude' && config.server.kind !== 'none') {
+  if (!kept && row.local !== null && target !== 'claude' && config.server.kind !== 'none') {
     return { verdict: 'local', via: 'row', model: row.local }
   }
 

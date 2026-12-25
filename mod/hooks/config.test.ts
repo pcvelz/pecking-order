@@ -31,6 +31,13 @@ describe('parseConfig', () => {
     expect(parseConfig(JSON.stringify(withModels()))).toEqual(withModels())
   })
 
+  test('keepOnClaude: absent is fine, a list of strings is fine', () => {
+    const c = withModels()
+    expect(parseConfig(JSON.stringify(c))).toEqual(c)
+    const withKey = { ...c, keepOnClaude: ['a'] }
+    expect(parseConfig(JSON.stringify(withKey))).toEqual(withKey)
+  })
+
   test('broken JSON gives null', () => {
     expect(parseConfig('{"version": 1,')).toBeNull()
     expect(parseConfig('')).toBeNull()
@@ -55,6 +62,8 @@ describe('parseConfig', () => {
     expect(bad(c => (c.localModels.claude = c.localModels.qwen4))).toBeNull()
     expect(bad(c => delete c.localModels.qwen4.id)).toBeNull()
     expect(bad(c => (c.extraPhrases.off = [1]))).toBeNull()
+    expect(bad(c => (c.keepOnClaude = 'a'))).toBeNull()
+    expect(bad(c => (c.keepOnClaude = [1]))).toBeNull()
     expect(bad(c => (c.surprise = true))).toBeNull()
   })
 })
