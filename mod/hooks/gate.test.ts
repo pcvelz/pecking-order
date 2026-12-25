@@ -30,6 +30,8 @@ type World = {
   onWrite?: (path: string, files: Map<string, string>) => void
   onRename?: (to: string, files: Map<string, string>) => void
   cwd?: () => string
+  started?: (agentId: string) => void
+  storeFails?: () => boolean
   // What the engine does beneath an Agent call; its answer is the call's result.
   inside?: (e: any) => Promise<unknown>
 }
@@ -41,7 +43,10 @@ function world(on: any, w: World = {}) {
   const statuses: (string | undefined)[] = []
   const ran: string[] = []
   const store = new Map(Object.entries(w.store ?? {}))
-  on('store.get', (_: unknown, e: { key: string }) => ({ value: store.get(e.key) }))
+  on('store.get', (_: unknown, e: { key: string }) => {
+    if (w.storeFails?.()) throw new Error('store down')
+    return { value: store.get(e.key) }
+  })
   on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
     store.set(e.key, e.value)
     return { value: undefined }
@@ -99,19 +104,24 @@ function world(on: any, w: World = {}) {
     ran.push(e.prompt)
     return { result: w.inside ? await w.inside(e) : 'ran' }
   })
-  on('agent.spawn', (_: unknown, e: { prompt: string }) => {
+  let agents = 0
+  on('agent.spawn', (_: unknown, e: { prompt: string; resume?: { agentId: string } }) => {
     ran.push(e.prompt)
-    return { model: 'm', agentId: 'a1' }
+    const agentId = e.resume?.agentId ?? `a${++agents}`
+    w.started?.(agentId)
+    return { model: 'm', agentId }
   })
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
-  on('turn.step', async function* (_: unknown, e: { turnId: string; index: number }) {
+  const requests: string[] = [] // subagent requests that reached the model
+  on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; agentId?: string }) {
+    if (e.agentId !== undefined) requests.push(e.agentId)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' }
   })
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.measure', (_: unknown, e: { changed: string[] }) => ({ changed: e.changed }))
   const saved = () => JSON.parse(files.get(CONFIG)!) as Config
   const activity = () => JSON.parse(files.get(`${DIR}/activity/${SID}.json`) ?? '[]')
-  return { files, store, toasts, statuses, ran, saved, activity, clock }
+  return { files, store, toasts, statuses, ran, requests, saved, activity, clock }
 }
 
 const agentFile = (name: string, fields: string) => `---\nname: ${name}\ndescription: d\n${fields}\n---\nx`
@@ -315,6 +325,156 @@ describe('agent.spawn', () => {
     expect((await agent($)).result).toBe('spawned')
     expect(w.ran).toHaveLength(2)
     expect((await spawn($, { tool_use_id: `tu${ids}`, parentModel: 'claude-haiku-5-5' })).deny).toMatch('Blocked:')
+  })
+})
+
+// A request of a subagent: what the hook answers in its place, or '' when it was sent.
+const request = async ($: any, agentId: string, model: string, effort: string | null = 'low', index = 0) => {
+  let answer = ''
+  const level = effort === null ? {} : { effort }
+  for await (const c of $.turn.step({ turnId: 't', index, model, messageCount: 1, agentId, ...level })) {
+    if (c.kind === 'text') answer += c.text
+  }
+  return answer
+}
+
+// The engine raising the spawn inside an Agent call; the call's result is the new agent's id.
+const spawning = ($: any, change: Record<string, unknown> = {}) => async (e: any) =>
+  (await spawn($, { tool_use_id: e.tool_use_id, subagentType: e.subagent_type ?? 'general-purpose', ...change })).agentId
+
+const NOT_LOWER = render('notLower', { caller: 'Sonnet', family: 'Sonnet' })
+
+describe('the second judgement, on what really runs', () => {
+  test('a higher model than asked is stopped before any request', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'sonnet', effort: 'low', verdict: 'block', text: 'Blocked: a Sonnet session may only start a lower model, not Sonnet.' },
+    ])
+  })
+
+  test('what really runs as asked is sent', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5')).toBe('')
+    expect(w.requests).toEqual([id])
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a higher effort than asked is stopped', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5', 'high')).toMatch('this call asks for high')
+  })
+
+  test('outside the Agent tool only the model counts', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    const a = (await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).agentId
+    const b = (await spawn($, { isTeammate: true })).agentId
+    expect(await request($, a, 'claude-haiku-5-5', 'max')).toBe('')
+    expect(await request($, b, 'claude-opus-5-5')).toBe(render('notLower', { caller: 'Sonnet', family: 'Opus' }))
+    expect(w.requests).toEqual([a])
+  })
+
+  test('a local route that appeared in between lets it run', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    w.files.set(CONFIG, JSON.stringify(haikuLocal))
+    expect(await request($, id, 'claude-haiku-5-5')).toBe('')
+  })
+
+  test('a typed family is not blocked the second time', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-opus-5-5')
+    await type($, 'ask fable')
+    const id = (await agent($, { model: 'fable' })).result
+    await type($, 'carry on')
+    expect(await request($, id, 'claude-fable-5-1', 'medium')).toBe('')
+  })
+
+  test('a typed effort is not blocked the second time', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'haiku high')
+    const id = (await agent($, { effort: 'high' })).result
+    expect(await request($, id, 'claude-haiku-5-5', 'medium')).toBe('')
+  })
+
+  test('a passing fork is not blocked', async ($, on) => {
+    const w = world(on, { inside: e => spawning($, { fork: true, subagentType: 'fork' })(e) })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'fork this')
+    const id = (await agent($, { subagent_type: 'fork', model: undefined })).result
+    expect(await request($, id, 'claude-sonnet-5-6', 'max')).toBe('')
+    expect(w.requests).toEqual([id])
+  })
+
+  test('only the first request is judged', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    await request($, id, 'claude-haiku-5-5')
+    expect(await request($, id, 'claude-opus-5-5', 'max', 1)).toBe('')
+    expect(w.requests).toEqual([id, id])
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a stopped subagent stays stopped when it is woken again', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    await request($, id, 'claude-sonnet-5-6')
+    await spawn($, { tool_use_id: 'later', resume: { agentId: id } })
+    expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+    expect(w.activity()).toHaveLength(1)
+  })
+
+  test('a resumed run is left alone', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    await spawn($, { resume: { agentId: 'old' } })
+    expect(await request($, 'old', 'claude-fable-5-1', 'max')).toBe('')
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a subagent without a record runs, noted once', async ($, on) => {
+    const w = world(on)
+    await request($, 'unseen', 'claude-opus-5-5')
+    await request($, 'unseen', 'claude-opus-5-5', 'low', 1)
+    expect(w.requests).toEqual(['unseen', 'unseen'])
+    expect(w.activity()).toMatchObject([{ verdict: 'allow', family: 'opus', text: 'Allowed: this subagent was not checked at its start.' }])
+  })
+
+  test('a first request that comes before the spawn is recorded waits for it', async ($, on) => {
+    let early: Promise<string> | undefined
+    const w = world(on, {
+      started: id => {
+        early = request($, id, 'claude-sonnet-5-6')
+      },
+      inside: e => spawning($)(e),
+    })
+    await step($, 'claude-sonnet-5-6')
+    await agent($)
+    expect(await early).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+  })
+
+  test('an error in the second judgement stops it', async ($, on) => {
+    let down = false
+    const w = world(on, { inside: e => spawning($)(e), storeFails: () => down })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    down = true
+    expect(await request($, id, 'claude-haiku-5-5')).toBe(render('gateFailed'))
+    expect(w.requests).toEqual([])
   })
 })
 

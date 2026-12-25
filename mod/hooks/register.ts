@@ -6,11 +6,12 @@ import { judge, showStatus, typedMessage } from './lib/gate'
 import { prepareLocal } from './lib/local-run'
 import { localDeny, notice, render, titleOf } from './lib/messages'
 import { effortOf } from './lib/rules'
+import { checkStart, recordStart, spawnStarting, type Check } from './lib/start'
 
 const TYPED = ['composer', 'bridge', 'sdk']
 
-// Agent calls that passed tool.call, by tool_use_id: whether they were judged as a fork.
-const passed = new Map<string, boolean>()
+// Agent calls that passed tool.call, by tool_use_id: how they were judged.
+const passed = new Map<string, { asFork: boolean; check: Check }>()
 
 const firstLine = (text: string) => text.split('\n')[0]!
 
@@ -28,9 +29,16 @@ export const register: Register = on => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    const loop = { model: e.model, effort: effortOf(e.effort) }
-    await $.state.set({ plugin: 'pecking-order', key: 'loop', id: e.agentId ?? 'main' }, loop)
-    return yield* next(e)
+    const { agentId, index, model, effort } = e
+    const stopped = agentId === undefined ? null : await checkStart($, { agentId, index, model, effort })
+    const loop = { model, effort: effortOf(effort) }
+    await $.state.set({ plugin: 'pecking-order', key: 'loop', id: agentId ?? 'main' }, loop)
+    if (stopped === null) return yield* next(e)
+
+    // Answered without next: no request is sent, and this is the subagent's answer.
+    yield { kind: 'text' as const, index: 0, text: stopped }
+    yield { kind: 'stop' as const, stopReason: 'end_turn' as const, usage: null }
+    return { turnId: e.turnId, index, answer: stopped, toolUses: [], stopReason: 'end_turn' as const, usage: null }
   })
 
   // Where each agent type comes from, as Claude Code offers it.
@@ -49,7 +57,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    const { config, cwd, decision, family, effort } = await judge($, {
+    const { config, cwd, decision, family, effort, check } = await judge($, {
       via: 'agent',
       agentId: e.agentId,
       model: e.model,
@@ -63,7 +71,7 @@ export const register: Register = on => {
         await note($, { family, effort, verdict: 'allow', text: 'Allowed: the effort is not known.' })
       }
       const id = e.tool_use_id ?? ''
-      if (id) passed.set(id, e.subagent_type === 'fork')
+      if (id) passed.set(id, { asFork: e.subagent_type === 'fork', check })
       try {
         return await next(e)
       } finally {
@@ -96,26 +104,41 @@ export const register: Register = on => {
   // Every other way a subagent starts, another mod's included: judged on model only.
   // Left alone: a resumed run, and a fork the person starts (no tool call).
   on('agent.spawn', async ($, e, next) => {
-    if (e.resume || (e.fork && !e.tool_use_id)) return next(e)
-    const asFork = passed.get(e.tool_use_id)
-    if (asFork !== undefined && (asFork || !e.fork)) return next(e)
+    const unjudged = Boolean(e.resume) || (e.fork && !e.tool_use_id)
+    const earlier = passed.get(e.tool_use_id)
+    let check: Check = null
 
-    const { config, decision, family } = await judge($, {
-      via: 'spawn',
-      agentId: e.parentAgentId,
-      model: e.model,
-      effort: undefined,
-      type: e.fork ? 'fork' : e.subagentType,
-      name: e.name ?? null,
-      parentModel: e.parentModel,
-    })
-    if (decision.verdict === 'allow') return next(e)
+    if (!unjudged && earlier !== undefined && (earlier.asFork || !e.fork)) {
+      check = earlier.check
+    } else if (!unjudged) {
+      const judged = await judge($, {
+        via: 'spawn',
+        agentId: e.parentAgentId,
+        model: e.model,
+        effort: undefined,
+        type: e.fork ? 'fork' : e.subagentType,
+        name: e.name ?? null,
+        parentModel: e.parentModel,
+      })
+      const { config, decision, family } = judged
+      if (decision.verdict !== 'allow') {
+        const deny =
+          decision.verdict === 'block'
+            ? render(decision.message, decision.vars)
+            : render('workflowLocal', { family: FAMILY_LABEL[family], model: titleOf(config, decision.model) })
+        await note($, { family, effort: null, verdict: 'block', text: firstLine(deny) })
+        return { deny }
+      }
+      check = judged.check
+    }
 
-    const deny =
-      decision.verdict === 'block'
-        ? render(decision.message, decision.vars)
-        : render('workflowLocal', { family: FAMILY_LABEL[family], model: titleOf(config, decision.model) })
-    await note($, { family, effort: null, verdict: 'block', text: firstLine(deny) })
-    return { deny }
+    const recorded = spawnStarting()
+    try {
+      const started = await next(e)
+      if (started.deny === undefined && started.agentId) await recordStart($, started.agentId, check)
+      return started
+    } finally {
+      recorded()
+    }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: render('gateFailed') }))
 }

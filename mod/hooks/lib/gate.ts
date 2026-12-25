@@ -6,6 +6,7 @@ import { notice, sessionNotice, statusText } from './messages'
 import { parsePhrase, planAll } from './phrases'
 import { activeSwitch, decide, effortOf, familyOf, isLocalSession, type Call, type SessionSwitch, type Typed } from './rules'
 import { listOffered } from './server'
+import type { Check } from './start'
 import { cleanTyped, readTyped } from './typed'
 import type { Family } from './types'
 
@@ -61,7 +62,12 @@ export async function judge(
   const record = await sessionRecord($)
   const decision = decide(call, config, record?.sw ?? null, record?.typed ?? NOTHING_TYPED)
   const family: Family = call.family ?? call.caller ?? 'fable'
-  return { config, cwd, decision, family, effort: call.effort }
+  // What the second judgement needs; a fork that passed skips the rules there too.
+  const check: Check =
+    decision.verdict !== 'allow' || decision.rule === 'fork' || decision.rule === 'localSession'
+      ? null
+      : { call, typed: record?.typed ?? NOTHING_TYPED, sw: record?.sw ?? null, rule: decision.rule }
+  return { config, cwd, decision, family, effort: call.effort, check }
 }
 
 export async function showStatus($: EngineInterface): Promise<void> {

@@ -21,6 +21,7 @@ export const NOTICES = {
   overwritten: 'config.json kept changing while it was being saved. Check the setting in Pecking Order.',
   defaults: 'Pecking Order cannot read config.json. The default limits apply.',
   failed: 'Pecking Order could not handle this message.',
+  unchecked: 'Allowed: this subagent was not checked at its start.',
 }
 
 const fill = (line: string, vars: Record<string, string>) =>
