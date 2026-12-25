@@ -4,7 +4,7 @@ name: build
 on:
   workflow_dispatch:
   push:
-    branches: [dev, window]
+    branches: [dev]
     paths: ['app/**']
 
 permissions:
