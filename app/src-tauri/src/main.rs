@@ -45,9 +45,14 @@ fn get_json(url: String) -> Result<Value, String> {
         .timeout_global(Some(SERVER_TIMEOUT))
         // a local server is not behind a proxy
         .proxy(None)
+        // the command only asks the configured server; a redirect goes nowhere
+        .max_redirects(0)
         .build()
         .into();
     let mut answer = agent.get(&url).call().map_err(|error| error.to_string())?;
+    if answer.status().is_redirection() {
+        return Err("the server redirected".into());
+    }
     answer.body_mut().read_json().map_err(|error| error.to_string())
 }
 
@@ -87,4 +92,54 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Pecking Order");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_json;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    // One answer of a plain HTTP server, for the test below.
+    fn serve(listener: TcpListener, response: String) {
+        thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+    }
+
+    #[test]
+    fn a_redirect_is_an_error() {
+        let here = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = here.local_addr().unwrap().port();
+        let other = there.local_addr().unwrap().port();
+        let body = "{\"data\":[\"x\"]}";
+        serve(
+            there,
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            ),
+        );
+        serve(
+            here,
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{}/v1/models\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                other
+            ),
+        );
+        let answer = get_json(format!("http://127.0.0.1:{}/v1/models", port));
+        assert!(
+            answer.is_err(),
+            "a redirect must be an error, got {:?}",
+            answer.map(|value| value.to_string())
+        );
+    }
 }

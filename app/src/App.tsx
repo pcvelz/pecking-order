@@ -4,31 +4,34 @@ import { DEFAULT_CONFIG, HELP } from '../../mod/hooks/generated/contracts.ts'
 import { remember, type Offered } from '../../mod/hooks/lib/models.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 import { ActivityTab } from './ActivityTab.tsx'
-import { askServer, createWriter, toConfig, type Backend, type Outcome, type Plan, type Records } from './api.ts'
+import { askServer, createWriter, isNewerConfig, toConfig, type Backend, type Outcome, type Plan, type Records } from './api.ts'
 import { LimitsTab, type ServerState } from './LimitsTab.tsx'
 import { gateFrom, usageFrom } from './records.ts'
 import { PageTabs } from './ui/page-tabs'
 
 const BROKEN = 'config.json cannot be read. The last good settings are shown.'
+const NEWER = 'These settings were written by a newer version of Pecking Order.'
 
-const PROBLEM: Partial<Record<Outcome, string>> = {
+const PROBLEM: Partial<Record<'saved' | 'broken' | 'newer' | 'conflict', string>> = {
   broken: 'config.json cannot be read. Nothing changed.',
+  newer: NEWER,
   conflict: 'config.json kept changing while it was being saved. Nothing changed.',
-  error: 'config.json could not be saved. Nothing changed.',
 }
 
 /** How often the records, and as a safety net the config, are read again. */
 const POLL_MS = 1500
 
 function useConfig(backend: Backend) {
-  const [state, setState] = React.useState<{ config: Config; broken: boolean } | null>(null)
+  const [state, setState] = React.useState<{ config: Config; broken: boolean; newer: boolean } | null>(null)
   const latest = React.useRef(0)
   const reload = React.useCallback(async () => {
     const mine = ++latest.current
-    const config = await backend.readConfig().then(toConfig, () => null)
+    const text = await backend.readConfig().catch(() => null)
     if (mine !== latest.current) return // a later read is under way
+    const config = text === null ? null : toConfig(text)
+    const newer = text !== null && config === null && isNewerConfig(text)
     setState((old) =>
-      config ? { config, broken: false } : { config: old?.config ?? DEFAULT_CONFIG, broken: true },
+      config ? { config, broken: false, newer: false } : { config: old?.config ?? DEFAULT_CONFIG, broken: true, newer },
     )
   }, [backend])
   return { state, reload }
@@ -83,7 +86,11 @@ export function App({ backend }: { backend: Backend }) {
   const apply = React.useCallback(
     async (plan: Plan) => {
       const outcome = await write(plan)
-      if (outcome !== 'refused') setProblem(PROBLEM[outcome] ?? null)
+      if (typeof outcome === 'object') {
+        setProblem(`config.json could not be saved: ${outcome.error}. Nothing changed.`)
+      } else if (outcome !== 'refused') {
+        setProblem(PROBLEM[outcome] ?? null)
+      }
       await reload()
       return outcome
     },
@@ -111,7 +118,7 @@ export function App({ backend }: { backend: Backend }) {
   const server = useServer(backend, state?.config, apply)
 
   if (!state) return null
-  const notice = problem ?? (state.broken ? BROKEN : null)
+  const notice = problem ?? (state.newer ? NEWER : state.broken ? BROKEN : null)
 
   return (
     <div className="flex h-full flex-col">

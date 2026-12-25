@@ -1,3 +1,4 @@
+/* From cc-switch (MIT), see THIRD_PARTY.md. Only the checkbox styles. */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

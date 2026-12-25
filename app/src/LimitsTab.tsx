@@ -2,7 +2,7 @@ import * as React from 'react'
 
 import { DEFAULT_CONFIG, HELP, SERVER_LABEL } from '../../mod/hooks/generated/contracts.ts'
 import { FAMILIES, pickEffort, pickLocal, pickProfile } from '../../mod/hooks/lib/config.ts'
-import type { Offered } from '../../mod/hooks/lib/models.ts'
+import { isReserved, type Offered } from '../../mod/hooks/lib/models.ts'
 import type { Config, Family, ProfileName, Server } from '../../mod/hooks/lib/types.ts'
 import { offeredKeys, type Outcome, type Plan } from './api.ts'
 import { cn } from './lib/utils'
@@ -90,6 +90,7 @@ export function LimitsTab({
   apply: (plan: Plan) => Promise<Outcome>
 }) {
   const [dialog, setDialog] = React.useState<Family[] | null>(null)
+  const [renameNotice, setRenameNotice] = React.useState<string | null>(null)
   const saveButton = React.useRef<HTMLButtonElement>(null)
   const profile = config.profiles[config.profile]
   const kind = config.server.kind
@@ -257,14 +258,25 @@ export function LimitsTab({
           offered={offered}
           onEffort={(family, effort) => void apply((c) => pickEffort(c, family, effort))}
           onLocal={(family, model) => void apply((c) => pickLocal(c, family, model))}
-          onRename={(key, title) =>
+          onRename={(key, title) => {
+            // A name the typed phrases use would break the switch for every session.
+            if (isReserved(title)) {
+              setRenameNotice('This name is used by the typed phrases. Pick another one.')
+              return
+            }
+            setRenameNotice(null)
             void apply((c) =>
               Object.hasOwn(c.localModels, key)
                 ? { ...c, localModels: { ...c.localModels, [key]: { ...c.localModels[key]!, title } } }
                 : null,
             )
-          }
+          }}
         />
+        {renameNotice && (
+          <div role="alert" className="rounded-lg border border-border bg-surface px-3 py-1.5 font-medium text-warn">
+            {renameNotice}
+          </div>
+        )}
 
         {!gate && (
           <div className="mt-auto rounded-lg border border-border bg-surface px-3 py-1.5">

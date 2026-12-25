@@ -95,6 +95,16 @@ describe('Limits tab', () => {
     expect([...sonnet.options].map((o) => o.value)).toEqual(['', 'qwen4'])
   })
 
+  it('the save dialog asks in plain words, not the hover help', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    await connected()
+    await user.click(button('Save'))
+    const el = await screen.findByRole('dialog')
+    expect(within(el).getByText('Pick the local model these subagents run on.')).toBeTruthy()
+    expect(el.textContent).not.toContain(HELP.save)
+  })
+
   it('Save with provider None says to pick a provider first', async () => {
     const backend = new FakeBackend(sample({ server: { kind: 'none', url: '' } }))
     const user = await open(backend)
@@ -122,6 +132,7 @@ describe('Limits tab', () => {
       throw new Error('disk full')
     }
     await user.click(box('Opus', 'high'))
+    expect((await screen.findByRole('alert')).textContent).toContain('disk full')
     expect((await screen.findByRole('alert')).textContent).toContain('Nothing changed')
     expect(box('Opus', 'low').getAttribute('aria-checked')).toBe('true')
   })
@@ -132,6 +143,15 @@ describe('Limits tab', () => {
     expect(screen.getByRole('alert').textContent).toContain('config.json cannot be read')
     await user.click(box('Opus', 'high'))
     expect(backend.file).toBe('{ broken')
+  })
+
+  it('says a newer version wrote the settings, and writes nothing', async () => {
+    const backend = new FakeBackend(JSON.stringify({ ...sample(), version: 2 }))
+    const user = await open(backend)
+    expect(screen.getByRole('alert').textContent).toBe('These settings were written by a newer version of Pecking Order.')
+    await user.click(box('Opus', 'high'))
+    expect(backend.writes).toBe(0)
+    expect(backend.config.version).toBe(2)
   })
 
   it('follows changes made elsewhere', async () => {
@@ -193,6 +213,21 @@ describe('Limits tab', () => {
     await user.clear(input)
     await user.type(input, 'Sparkle{Enter}')
     await waitFor(() => expect(backend.config.localModels.qwen4!.title).toBe('Sparkle'))
+  })
+
+  it('refuses a name the typed phrases use, in any case and with spaces', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    await connected()
+    for (const name of ['CLAUDE', ' save ', 'Normal']) {
+      await user.click(button('Qwen4'))
+      const input = screen.getByRole('textbox', { name: 'Short name' })
+      await user.clear(input)
+      await user.type(input, `${name}{Enter}`)
+      expect(screen.getByRole('alert').textContent).toBe('This name is used by the typed phrases. Pick another one.')
+      expect(backend.config.localModels.qwen4!.title).toBe('Qwen4')
+    }
+    expect(backend.writes).toBe(0)
   })
 
   it('Reset puts the profile in use back and keeps the models', async () => {

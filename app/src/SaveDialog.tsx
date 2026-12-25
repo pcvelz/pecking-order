@@ -2,7 +2,7 @@
 // nothing is chosen for them.
 import * as React from 'react'
 
-import { FAMILY_LABEL, HELP } from '../../mod/hooks/generated/contracts.ts'
+import { FAMILY_LABEL } from '../../mod/hooks/generated/contracts.ts'
 import type { Config, Family } from '../../mod/hooks/lib/types.ts'
 
 export type Choice = Partial<Record<Family, string>>
@@ -61,7 +61,7 @@ export function SaveDialog({
         <h2 id="save-dialog-title" className="m-0 text-[15px] font-semibold">
           Save needs a local model
         </h2>
-        <p className="mb-4 mt-2 text-fg-2">{HELP.save}</p>
+        <p className="mb-4 mt-2 text-fg-2">Pick the local model these subagents run on.</p>
         {problem ? (
           <p className="m-0 font-medium">{problem}</p>
         ) : (

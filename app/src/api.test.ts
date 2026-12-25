@@ -52,4 +52,18 @@ describe('writer', () => {
     expect(await createWriter(backend)((c) => c)).toBe('saved')
     expect(backend.writes).toBe(0)
   })
+
+  it('carries the reason of a failed write, in one line', async () => {
+    const backend = new FakeBackend(sample())
+    backend.writeConfig = async () => {
+      throw new Error('no rights to write\nsecond line')
+    }
+    expect(await createWriter(backend)((c) => pickEffort(c, 'haiku', 'low'))).toEqual({ error: 'no rights to write' })
+  })
+
+  it('says a newer version wrote the file and writes nothing', async () => {
+    const backend = new FakeBackend(JSON.stringify({ ...sample(), version: 2 }))
+    expect(await createWriter(backend)((c) => pickEffort(c, 'haiku', 'low'))).toBe('newer')
+    expect(backend.writes).toBe(0)
+  })
 })

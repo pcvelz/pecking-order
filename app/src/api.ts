@@ -43,12 +43,28 @@ export const tauriBackend: Backend = {
 /** The config a text stands for; null when it is broken. */
 export const toConfig = (text: string): Config | null => (text === '' ? DEFAULT_CONFIG : parseConfig(text))
 
+/** True when the file is a config of a higher version than this window knows. */
+export function isNewerConfig(text: string): boolean {
+  try {
+    const version = (JSON.parse(text) as { version?: unknown } | null)?.version
+    return typeof version === 'number' && version > 1
+  } catch {
+    return false
+  }
+}
+
 /** A change to the config; null: do not write. It may run more than once. */
 export type Plan = (base: Config) => Config | null
 
-export type Outcome = 'saved' | 'refused' | 'broken' | 'conflict' | 'error'
+export type Outcome = 'saved' | 'refused' | 'broken' | 'newer' | 'conflict' | { error: string }
 
 const WRITES = 4 // the first and three more
+
+// The reason a write failed, as the one line the person reads.
+const oneLine = (error: unknown): string => {
+  const text = error instanceof Error ? error.message : String(error)
+  return text.split('\n')[0]!.trim() || 'the reason is not known'
+}
 
 /**
  * The gate writes this file too and neither side can lock it. So: read it again,
@@ -63,7 +79,7 @@ export function createWriter(backend: Backend) {
       for (let writes = 0; ; writes++) {
         const before = await backend.readConfig()
         const base = toConfig(before)
-        if (!base) return 'broken'
+        if (!base) return isNewerConfig(before) ? 'newer' : 'broken'
         const next = plan(base)
         if (!next) return 'refused'
         if (JSON.stringify(next) === JSON.stringify(base)) return 'saved'
@@ -74,8 +90,8 @@ export function createWriter(backend: Backend) {
           if (!(error instanceof Conflict)) throw error
         }
       }
-    } catch {
-      return 'error'
+    } catch (error) {
+      return { error: oneLine(error) }
     }
   }
 
