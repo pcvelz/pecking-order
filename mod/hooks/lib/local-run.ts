@@ -1,18 +1,51 @@
 // Prepares a subagent run on the local server: its task, its settings and the one command for it.
 // Only the local session gets the server's address; nothing of the paid session is changed.
-import { check } from './server'
+import { look } from './server'
 import type { LocalInput, LocalResult } from './types'
 
 type Tool = 'Bash' | 'PowerShell'
 
 const REFUSED = 'If an action was refused because nobody could approve it, list it at the end of your answer.'
 
-// `text` as the inside of a double-quoted string. PowerShell also ends one at a curly quote.
+// Windows PowerShell 5.1 does not escape a double quote again when it starts a
+// program, so one inside an argument splits it into more arguments. No escaping
+// helps: such a value is refused, for both tools. Curly quotes count as quotes.
+const UNSAFE = /["“”„‟\p{Cc}]/u
+// An agent type comes from the calling model. It may not start like a flag.
+const AGENT_TYPE = /^(?!-)[\p{L}\p{M}\p{N} _.:@/-]+$/u
+
+function refuse(what: string): never {
+  throw new Error(`refused: the ${what} is not safe to put in a command`)
+}
+
+// Rules from these places end with the session. The local session reads the
+// settings files (user, project, local, policy) by itself.
+const SESSION_SOURCES = ['cli', 'command', 'session', 'flag']
+
+type Rule = { behavior: string; rule: string; source: string }
+
+// The deny and ask rules of this session only, for the local session's settings.
+// Allow rules are never copied.
+async function sessionLimits($: any): Promise<{ deny?: string[]; ask?: string[] } | null> {
+  const state = await $.state.get({ plugin: 'engine', key: 'rules' })
+  const rules: Rule[] = state.value?.rules ?? []
+  const of = (behavior: string) => [
+    ...new Set(rules.filter((r) => r.behavior === behavior && SESSION_SOURCES.includes(r.source)).map((r) => r.rule)),
+  ]
+  const deny = of('deny')
+  const ask = of('ask')
+  if (deny.length === 0 && ask.length === 0) return null
+  return { ...(deny.length > 0 ? { deny } : {}), ...(ask.length > 0 ? { ask } : {}) }
+}
+
+// `text` as the inside of a double-quoted string; it holds no double quote.
 const inDouble = (text: string, tool: Tool) =>
-  tool === 'PowerShell' ? text.replace(/[`$"“”„]/g, '`$&') : text.replace(/[\\$`"]/g, '\\$&')
+  tool === 'PowerShell' ? text.replace(/[`$]/g, '`$&') : text.replace(/[\\$`]/g, '\\$&')
 
 // Fills {task} and {model} into the person's own command (run by Bash), each
-// quoted to fit the quotes it stands in.
+// quoted to fit the quotes it stands in. Only those outer quotes are seen: a
+// placeholder must not sit inside $(...) or a `sh -c` string, where an inner
+// shell reads the value again.
 function fill(template: string, values: Record<string, string>): string {
   let quote = ''
   return template.replace(/\\[\s\S]|["']|\{(task|model)\}/g, (found, name?: string) => {
@@ -32,8 +65,12 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
   const { server, localModels } = input.config
   const model = Object.hasOwn(localModels, input.model) ? localModels[input.model] : undefined
   if (!model) return { kind: 'missing' }
-  const state = await check($, server, model)
+  if (input.agentType && !AGENT_TYPE.test(input.agentType)) refuse('agent type')
+  // A trailing backslash would escape the closing quote in PowerShell.
+  if (UNSAFE.test(model.id) || model.id.startsWith('-') || model.id.endsWith('\\')) refuse('model name')
+  const { state, context } = await look($, server, model)
   if (state !== 'ok') return { kind: state }
+  const size = context ?? model.context
 
   const windows = (await $.session.info()).platform === 'windows'
   const slashes = (path: string) => (windows ? path.replaceAll('\\', '/') : path)
@@ -47,7 +84,13 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
 
   const session = crypto.randomUUID()
   const run = `${slashes(configDir).replace(/\/+$/, '')}/pecking-order/runs/${session}`
-  const task = `${run}/task.md`
+  // The task has a folder of its own: the local session is given that one only,
+  // so it cannot rewrite the settings a follow-up run reads again.
+  const taskDir = `${run}/task`
+  const task = `${taskDir}/task.md`
+  const program = await $.env.get('CLAUDE_CODE_EXECPATH')
+  // The other paths are the run folder plus fixed names.
+  if (UNSAFE.test(run) || (program && UNSAFE.test(program))) refuse('path')
   await $.fs.write(task, `${input.prompt}\n\n${REFUSED}\n`)
 
   if (model.runCommand) {
@@ -63,20 +106,27 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     ANTHROPIC_DEFAULT_HAIKU_MODEL: model.id,
     ANTHROPIC_DEFAULT_SONNET_MODEL: model.id,
     ANTHROPIC_DEFAULT_OPUS_MODEL: model.id,
+    // Another provider set in this session would take the place of the address above.
+    CLAUDE_CODE_USE_BEDROCK: '0',
+    CLAUDE_CODE_USE_VERTEX: '0',
+    CLAUDE_CODE_USE_FOUNDRY: '0',
+    CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+    CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+    CLAUDE_CODE_USE_MANTLE: '0',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     API_TIMEOUT_MS: '86400000',
     CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
     CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
-    ...(model.context > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(model.context) } : {}),
+    ...(size > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(size) } : {}),
   }
-  await $.fs.write(settings, `${JSON.stringify({ env }, null, 2)}\n`)
+  const permissions = await sessionLimits($)
+  await $.fs.write(settings, `${JSON.stringify(permissions ? { env, permissions } : { env }, null, 2)}\n`)
 
   // PowerShell only where Claude Code has no Bash tool: Windows without Git Bash.
   const hasBash = !windows || (await $.tool.list()).some((one: { name: string }) => one.name === 'Bash')
   const tool: Tool = hasBash ? 'Bash' : 'PowerShell'
   const quoted = (text: string) => `"${inDouble(text, tool)}"`
 
-  const program = await $.env.get('CLAUDE_CODE_EXECPATH')
   // The local session never gets more rights than this one. The safety check of
   // `auto` needs a Claude model.
   const mode = input.mode === 'auto' ? 'acceptEdits' : /^[A-Za-z]+$/.test(input.mode) ? input.mode : 'default'
@@ -94,7 +144,7 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     // The task lies outside the folder the session works in; without this a
     // session with no permission rules of its own is refused the read.
     '--add-dir',
-    quoted(run),
+    quoted(taskDir),
     '--session-id',
     session,
     '--strict-mcp-config',

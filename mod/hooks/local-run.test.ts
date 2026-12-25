@@ -8,14 +8,18 @@ const ID = 'Qwen3.8-Flash-Next-UD-IQ4_XS'
 const URL_ = 'http://server.test:1'
 const PROGRAM = '/opt/c c/claude'
 
+type Rule = { behavior: 'allow' | 'deny' | 'ask'; rule: string; source: string }
+
 type World = {
   env?: Record<string, string>
   platform?: string
   tools?: string[]
   listed?: string[] | 'refused'
+  listedContext?: number
+  rules?: Rule[]
 }
 
-// A fake `$`: env, server, session and tools answer from `world`, writes are recorded.
+// A fake `$`: env, server, session, rules and tools answer from `world`, writes are recorded.
 function fake(world: World = {}) {
   const files: Record<string, string> = {}
   const envWrites: unknown[] = []
@@ -28,7 +32,7 @@ function fake(world: World = {}) {
     http: {
       fetch: async () => {
         if (world.listed === 'refused') throw new Error('refused')
-        const data = (world.listed ?? [ID]).map((id) => ({ id }))
+        const data = (world.listed ?? [ID]).map((id) => ({ id, max_model_len: world.listedContext }))
         return { status: 200, ok: true, headers: {}, text: JSON.stringify({ data }) }
       },
     },
@@ -36,6 +40,12 @@ function fake(world: World = {}) {
       write: async (path: string, text: string) => void (files[path] = text),
     },
     session: { info: async () => ({ platform: world.platform ?? 'linux' }) },
+    state: {
+      get: async (ref: { plugin: string; key: string }) => {
+        if (ref.plugin !== 'engine' || ref.key !== 'rules') throw new Error('unexpected state read')
+        return { value: world.rules && { rules: world.rules, directories: [] }, version: 1 }
+      },
+    },
     tool: { list: async () => (world.tools ?? ['Bash', 'Read']).map((name) => ({ name })) },
   }
   return { $: $ as any, files, envWrites }
@@ -74,21 +84,24 @@ async function command(f: ReturnType<typeof fake>, over: Partial<LocalInput> = {
 }
 
 const paths = (f: ReturnType<typeof fake>) => Object.keys(f.files).sort()
+const file = (f: ReturnType<typeof fake>, name: string) => paths(f).find((path) => path.endsWith(`/${name}`))!
+const settings = (f: ReturnType<typeof fake>) => JSON.parse(f.files[file(f, 'settings.json')]!)
 
 describe('the built-in command', () => {
   // The task file lies outside the folder the local session works in: without
   // --add-dir a session with no permission rules of its own cannot read it.
-  test('carries type, model, settings file, run folder, session id and mode', async () => {
+  // Only the task's own folder is added: a follow-up reuses settings.json.
+  test('carries type, model, settings file, task folder, session id and mode', async () => {
     const f = fake()
     const result = await command(f)
     const run = `/home/a b/.claude/pecking-order/runs/${result.resume}`
     expect(result.resume).toMatch(/^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/)
     expect(result.tool).toBe('Bash')
     expect(result.command).toBe(
-      `"${PROGRAM}" -p "Read ${run}/task.md and do what it says." --agent "Explore" --model "${ID}"` +
-        ` --settings "${run}/settings.json" --add-dir "${run}" --session-id ${result.resume} --strict-mcp-config --permission-mode default`,
+      `"${PROGRAM}" -p "Read ${run}/task/task.md and do what it says." --agent "Explore" --model "${ID}"` +
+        ` --settings "${run}/settings.json" --add-dir "${run}/task" --session-id ${result.resume} --strict-mcp-config --permission-mode default`,
     )
-    expect(paths(f)).toEqual([`${run}/settings.json`, `${run}/task.md`])
+    expect(paths(f)).toEqual([`${run}/settings.json`, `${run}/task/task.md`])
   })
 
   test('two runs never share a folder or a session', async () => {
@@ -128,15 +141,15 @@ describe('the built-in command', () => {
   test('the task file is the prompt and the line about refusals', async () => {
     const f = fake()
     await command(f)
-    expect(f.files[paths(f)[1]!]).toBe(
+    expect(f.files[file(f, 'task.md')]).toBe(
       'Count the files.\n\nIf an action was refused because nobody could approve it, list it at the end of your answer.\n',
     )
   })
 
-  test('settings.json holds the local environment and nothing else', async () => {
+  test('settings.json holds the local environment, the other providers off, and nothing else', async () => {
     const f = fake()
     await command(f)
-    expect(JSON.parse(f.files[paths(f)[0]!]!)).toEqual({
+    expect(settings(f)).toEqual({
       env: {
         ANTHROPIC_BASE_URL: URL_,
         ANTHROPIC_AUTH_TOKEN: 'local',
@@ -144,6 +157,12 @@ describe('the built-in command', () => {
         ANTHROPIC_DEFAULT_HAIKU_MODEL: ID,
         ANTHROPIC_DEFAULT_SONNET_MODEL: ID,
         ANTHROPIC_DEFAULT_OPUS_MODEL: ID,
+        CLAUDE_CODE_USE_BEDROCK: '0',
+        CLAUDE_CODE_USE_VERTEX: '0',
+        CLAUDE_CODE_USE_FOUNDRY: '0',
+        CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+        CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+        CLAUDE_CODE_USE_MANTLE: '0',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         API_TIMEOUT_MS: '86400000',
         CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
@@ -153,10 +172,16 @@ describe('the built-in command', () => {
     })
   })
 
+  test('the context size the server reports now wins over the saved one', async () => {
+    const f = fake({ listedContext: 8192 })
+    await command(f)
+    expect(settings(f).env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('8192')
+  })
+
   test('an unknown context size is left out', async () => {
     const f = fake()
     await command(f, { config: config({ context: 0 }) })
-    expect(f.files[paths(f)[0]!]).not.toContain('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(f.files[file(f, 'settings.json')]).not.toContain('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
   })
 
   test('the paid session is never touched', async () => {
@@ -164,6 +189,40 @@ describe('the built-in command', () => {
     await command(f)
     await command(f, { config: config({ runCommand: 'x {task}' }) })
     expect(f.envWrites).toEqual([])
+  })
+})
+
+describe("the session's own limits", () => {
+  const rule = (behavior: Rule['behavior'], text: string, source: string): Rule => ({ behavior, rule: text, source })
+
+  test('deny and ask rules the local session would not load go into its settings', async () => {
+    const rules = [
+      rule('deny', 'Bash(rm *)', 'cli'),
+      rule('deny', 'WebFetch', 'command'),
+      rule('ask', 'Bash(git push *)', 'session'),
+      rule('deny', 'Write', 'flag'),
+      rule('deny', 'Write', 'session'),
+      rule('allow', 'Bash', 'cli'),
+      rule('deny', 'Read(a)', 'user'),
+      rule('deny', 'Read(b)', 'project'),
+      rule('ask', 'Read(c)', 'local'),
+      rule('deny', 'Read(d)', 'policy'),
+      rule('deny', 'Read(e)', 'engine'),
+    ]
+    const f = fake({ rules })
+    await command(f)
+    expect(settings(f).permissions).toEqual({
+      deny: ['Bash(rm *)', 'WebFetch', 'Write'],
+      ask: ['Bash(git push *)'],
+    })
+  })
+
+  test('no such rules, or rules the session does not hand out: no permissions entry', async () => {
+    for (const rules of [undefined, [], [rule('allow', 'Bash', 'session'), rule('deny', 'Edit', 'user')]]) {
+      const f = fake({ rules })
+      await command(f)
+      expect(Object.keys(settings(f))).toEqual(['env'])
+    }
   })
 })
 
@@ -183,6 +242,52 @@ describe('never Claude', () => {
 
   test('with nowhere to write it fails instead of guessing', async () => {
     await expect(prepareLocal(fake({ env: {} }).$, input())).rejects.toThrow('home')
+  })
+})
+
+describe('unsafe names are refused', () => {
+  const powershell = (env: Record<string, string> = { USERPROFILE: 'C:\\h' }): World => ({
+    env,
+    platform: 'windows',
+    tools: ['PowerShell'],
+  })
+
+  async function refused(world: World, over: Partial<LocalInput> = {}) {
+    const f = fake(world)
+    await expect(prepareLocal(f.$, input(over))).rejects.toThrow('refused')
+    expect(paths(f)).toEqual([])
+  }
+
+  test('an agent type that could add arguments, for both tools', async () => {
+    const injection = 'Explore" --dangerously-skip-permissions "x'
+    for (const agentType of [injection, 'a"b', 'a“b', 'a”b', 'a„b', 'a\nb', 'a\u0007b', 'a$b', 'a`b', 'a;b', "a'b", '-p', '--x']) {
+      await refused({}, { agentType })
+      await refused(powershell(), { agentType })
+    }
+  })
+
+  test('letters, digits, space and _ . : @ / - make an agent type', async () => {
+    for (const agentType of ['general-purpose', 'my-plugin:code reviewer_2.1@x/y', 'Zoë']) {
+      expect((await command(fake(), { agentType })).command).toContain(`--agent "${agentType}" `)
+    }
+  })
+
+  test('a model id with a quote or control character, or that starts like a flag', async () => {
+    for (const id of ['a"b', 'a”b', 'a\tb', 'a\nb', '-m', '--x', 'a\\']) {
+      const over = { config: config({ id }) }
+      await refused({ listed: [id] }, over)
+      await refused({ ...powershell(), listed: [id] }, over)
+      await refused({ listed: [id] }, { config: config({ id, runCommand: 'x {model}' }) })
+    }
+  })
+
+  test('a folder or program path with a quote or control character', async () => {
+    await refused({ env: { HOME: '/h/"x' } })
+    await refused({ env: { HOME: '/h/a\nb' } })
+    await refused({ env: { HOME: '/h', CLAUDE_CONFIG_DIR: '/c/„x' } })
+    await refused({ env: { HOME: '/h', CLAUDE_CODE_EXECPATH: '/opt/”/claude' } })
+    await refused(powershell({ USERPROFILE: 'C:\\h\\“x' }))
+    await refused({ env: { HOME: '/h/"x' } }, { config: config({ runCommand: 'x {task}' }) })
   })
 })
 
@@ -209,17 +314,16 @@ describe('shells and unusual folders', () => {
     expect(result.command).toContain(`--settings "/home/Zoë O'Neil pö/.claude/pecking-order/runs/`)
   })
 
-  test('$, backtick, quote and backslash cannot break out in Bash', async () => {
-    const f = fake({ env: { HOME: '/h/$(x)`y`"z\\' } })
-    const result = await command(f, { agentType: 'a"$b' })
-    expect(result.command).toContain('--settings "/h/\\$(x)\\`y\\`\\"z\\\\/.claude/')
-    expect(result.command).toContain('--agent "a\\"\\$b"')
+  test('$, backtick and backslash cannot break out in Bash', async () => {
+    const f = fake({ env: { HOME: '/h/$(x)`y`z\\' } })
+    const result = await command(f)
+    expect(result.command).toContain('--settings "/h/\\$(x)\\`y\\`z\\\\/.claude/')
   })
 
-  test('the same in PowerShell, curly quotes included', async () => {
-    const f = fake({ env: { USERPROFILE: 'C:\\h\\$x`y”z' }, platform: 'windows', tools: ['PowerShell'] })
+  test('$ and backtick cannot break out in PowerShell', async () => {
+    const f = fake({ env: { USERPROFILE: 'C:\\h\\$x`y' }, platform: 'windows', tools: ['PowerShell'] })
     const result = await command(f)
-    expect(result.command).toContain('--settings "C:/h/`$x``y`”z/.claude/')
+    expect(result.command).toContain('--settings "C:/h/`$x``y/.claude/')
   })
 })
 
@@ -231,10 +335,9 @@ describe('runCommand', () => {
   test('replaces the built-in command, with no resume and the Bash tool', async () => {
     const f = fake({ platform: 'windows', tools: ['PowerShell'], env: { HOME: '/home/a b' } })
     const result = await command(f, run('mytool --task "{task}" --model {model}'))
-    const task = paths(f).find((path) => path.endsWith('/task.md'))!
     expect(result).toEqual({
       kind: 'command',
-      command: `mytool --task "${task}" --model ${ID}`,
+      command: `mytool --task "${file(f, 'task.md')}" --model ${ID}`,
       resume: '',
       tool: 'Bash',
     })
@@ -243,10 +346,16 @@ describe('runCommand', () => {
   test('fills every place, quoted to fit where it stands', async () => {
     const f = fake({ env: { HOME: "/h/a b'$c" } })
     const result = await command(f, run(`t {task} "{task}" '{model}' {model}`, { id: 'm $(x)', loadsOnDemand: true }))
-    const task = paths(f).find((path) => path.endsWith('/task.md'))!
-    const tail = task.slice("/h/a b'$c".length)
+    const tail = file(f, 'task.md').slice("/h/a b'$c".length)
     expect(result.command).toBe(
       `t "/h/a b'\\$c${tail}" "/h/a b'\\$c${tail}" 'm $(x)' "m \\$(x)"`,
     )
+  })
+
+  // The documented limit: the quotes of the outer shell are the only ones seen.
+  test('inside sh -c the inner quotes are not escaped for', async () => {
+    const f = fake({ env: { HOME: "/h/a'b" } })
+    const result = await command(f, run(`sh -c "cat '{task}'"`))
+    expect(result.command).toContain(`cat '/h/a'b/`)
   })
 })

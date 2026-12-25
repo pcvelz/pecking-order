@@ -20,17 +20,30 @@ async function fetchList($: any, server: Server, path: string, timeoutMs: number
   }
 }
 
-export async function check($: any, server: Server, model: LocalModel): Promise<'ok' | 'down' | 'missing'> {
+type Found = { state: 'ok' | 'down' | 'missing'; context: number | null }
+
+// As `check`, plus the context size the server reports for the model right now.
+export async function look($: any, server: Server, model: LocalModel): Promise<Found> {
+  const found = (list: Offered[]): Found | null => {
+    const one = list.find((offered) => isOffered(model, [offered]))
+    return one ? { state: 'ok', context: one.context } : null
+  }
   const offered = await fetchList($, server, '/v1/models', FIRST_MS)
-  if (!offered) return 'down'
-  if (isOffered(model, offered)) return 'ok'
+  if (!offered) return { state: 'down', context: null }
+  const here = found(offered)
+  if (here) return here
   // llama.cpp as a router also lists the models it has not loaded here.
   if (server.kind === 'llamacpp') {
     const routed = await fetchList($, server, '/models', SECOND_MS)
-    if (!routed) return 'down'
-    if (isOffered(model, routed)) return 'ok'
+    if (!routed) return { state: 'down', context: null }
+    const there = found(routed)
+    if (there) return there
   }
-  return model.loadsOnDemand ? 'ok' : 'missing'
+  return { state: model.loadsOnDemand ? 'ok' : 'missing', context: null }
+}
+
+export async function check($: any, server: Server, model: LocalModel): Promise<'ok' | 'down' | 'missing'> {
+  return (await look($, server, model)).state
 }
 
 // Returns the keys of config.localModels the server offers, or null when it cannot be reached.

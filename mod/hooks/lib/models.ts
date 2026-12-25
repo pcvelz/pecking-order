@@ -34,7 +34,7 @@ export function mergeListing(kind: 'splash' | 'llamacpp', body: unknown): Offere
     const key = typeof entry.root === 'string' && entry.root ? entry.root : entry.id
     const group = groups.get(key) ?? { names: new Set<string>(), context: null }
     groups.set(key, group)
-    group.names.add(entry.id)
+    group.names.add(key).add(entry.id)
     if (Array.isArray(entry.aliases)) {
       for (const alias of entry.aliases) if (typeof alias === 'string' && alias) group.names.add(alias)
     }
@@ -75,12 +75,21 @@ export function shortName(id: string, taken: string[]): string {
   return candidate
 }
 
-// Adds the models not in the config yet; never removes one.
+// Adds the models not in the config yet and takes over a context size the server
+// now reports; never removes one.
 export function remember(c: Config, offered: Offered[]): Config {
   const localModels = { ...c.localModels }
   for (const one of offered) {
-    if (Object.values(localModels).some((model) => isOffered(model, [one]))) continue
-    const taken = [...Object.keys(localModels), ...Object.values(localModels).map((model) => model.title)]
+    const known = Object.entries(localModels).filter(([, model]) => isOffered(model, [one]))
+    if (known.length > 0) {
+      const context = one.context ?? 0
+      if (context > 0) for (const [key, model] of known) localModels[key] = { ...model, context }
+      continue
+    }
+    const taken = [
+      ...Object.keys(localModels),
+      ...Object.values(localModels).flatMap((model) => [model.title, ...model.nicknames]),
+    ]
     const title = shortName(one.id, taken)
     localModels[title.toLowerCase()] = {
       id: one.id,

@@ -108,6 +108,14 @@ describe('mergeListing', () => {
   })
 })
 
+describe('mergeListing, a root that is not listed as an id', () => {
+  test('stays a name of the model', () => {
+    const offered = mergeListing('splash', { data: [splashEntry('alias-a', ROOT), splashEntry('alias-b', ROOT)] })
+    expect(offered).toEqual([{ id: ROOT, names: [ROOT, 'alias-a', 'alias-b'], context: 524288 }])
+    expect(isOffered(model(ROOT), offered)).toBe(true)
+  })
+})
+
 describe('isOffered', () => {
   test('the id equals the id or any name', () => {
     const offered = mergeListing('splash', SPLASH)
@@ -143,8 +151,25 @@ describe('shortName', () => {
 describe('remember', () => {
   const config: Config = { ...DEFAULT_CONFIG, localModels: { mine: { ...model('alias-a'), title: 'Mine' } } }
 
-  test('a model known by one of its names is not added again', () => {
-    expect(remember(config, mergeListing('splash', SPLASH))).toEqual(config)
+  const sized = (context: number | null) => [{ id: 'alias-a', names: ['alias-a'], context }]
+
+  test('a model known by one of its names is not added again, its context size is updated', () => {
+    const next = remember(config, mergeListing('splash', SPLASH))
+    expect(next.localModels).toEqual({ mine: { ...config.localModels.mine!, context: 524288 } })
+    expect(config.localModels.mine!.context).toBe(0)
+  })
+
+  test('a smaller size replaces a larger one; an unknown size keeps the old one', () => {
+    const large = remember(config, sized(100000))
+    expect(remember(large, sized(8000)).localModels.mine!.context).toBe(8000)
+    expect(remember(large, sized(null)).localModels.mine!.context).toBe(100000)
+    expect(remember(large, sized(0)).localModels.mine!.context).toBe(100000)
+  })
+
+  test('a new short name avoids the nicknames in use', () => {
+    const nicknamed = { ...config, localModels: { mine: { ...config.localModels.mine!, nicknames: ['Gemma 3'] } } }
+    const next = remember(nicknamed, mergeListing('llamacpp', ROUTER))
+    expect(Object.keys(next.localModels)).toEqual(['mine', 'gemma3-2', 'qwen3'])
   })
 
   test('adds new models and never removes one', () => {
