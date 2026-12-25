@@ -19,7 +19,7 @@ Pecking Order is for people who use Claude Code and want to decide what their su
 
 The limits apply as soon as you install it, before you set anything up: a subagent must use a lower model than its caller, forks are blocked, there are no Fable subagents, Opus subagents run at low effort at most, and Sonnet and Haiku at medium.
 
-A subagent call that names no model gets the model its agent type sets, or else counts as the caller's own model. With "lower models only" on, it is then blocked and Claude has to name a lower one. A Haiku session can start no Claude subagents unless you type the model's name.
+A subagent call that names no model gets the model its agent type sets, or else counts as the caller's own model. With "lower models only" on, it is then blocked and Claude has to name a lower one. The same goes for agent types built into Claude Code, because it does not tell a plugin which model those use. A Haiku session can start no Claude subagents unless you type the model's name.
 
 It catches an agent's ordinary mistakes; it is not a security boundary. It is not made by or affiliated with Anthropic.
 
