@@ -2,12 +2,13 @@
 import type { EngineInterface } from 'claude-code'
 import { findDefinition } from './definitions'
 import { changeConfig, loadConfig } from './files'
-import { ambiguousNotice, sessionNotice, statusText } from './messages'
+import { notice, sessionNotice, statusText } from './messages'
 import { parsePhrase, planAll } from './phrases'
-import { activeSwitch, decide, familyOf, isLocalSession, type Call, type SessionSwitch, type Typed } from './rules'
+import { activeSwitch, decide, effortOf, familyOf, isLocalSession, type Call, type SessionSwitch, type Typed } from './rules'
 import { listOffered } from './server'
+import type { Check } from './start'
 import { cleanTyped, readTyped } from './typed'
-import type { Effort, Family } from './types'
+import type { Family } from './types'
 
 export type SessionRecord = { typed: Typed; sw: SessionSwitch; seenAt: number }
 
@@ -24,7 +25,7 @@ export async function judge(
     via: Call['via']
     agentId: string | undefined
     model: string | undefined
-    effort: Effort | undefined
+    effort: unknown
     type: string | null
     name: string | null
     parentModel?: string
@@ -32,7 +33,14 @@ export async function judge(
 ) {
   const config = await loadConfig($)
   const cwd = await $.session.cwd()
-  const found = ask.type !== null && ask.type !== 'fork' ? await findDefinition($, ask.type, cwd) : null
+  // A type Claude Code offers as built-in runs as built-in, whatever a file says: one
+  // written during the session may not have been loaded.
+  const source = ask.type === null ? undefined : (await $.state.get({ plugin: 'pecking-order', key: 'source', id: ask.type })).value
+  const found =
+    ask.type !== null && ask.type !== 'fork' && source !== 'built-in' ? await findDefinition($, ask.type, cwd) : null
+  // Set, this is the model every subagent really gets.
+  const forced = await $.env.get('CLAUDE_CODE_SUBAGENT_MODEL')
+  const model = forced && forced !== 'inherit' ? forced : ask.model
 
   // The caller's model and effort come from its latest turn.step.
   const loop = (await $.state.get({ plugin: 'pecking-order', key: 'loop', id: ask.agentId ?? 'main' })).value
@@ -46,15 +54,20 @@ export async function judge(
     isMain: !ask.agentId,
     caller,
     callerIsLocal: isLocalSession(sessionModel, await $.env.get('ANTHROPIC_BASE_URL')),
-    family: ask.model ? (familyOf(ask.model) ?? caller) : (found?.model ?? caller),
-    effort: ask.effort ?? found?.effort ?? (loop?.effort as Effort | null | undefined) ?? null,
+    family: model ? (familyOf(model) ?? caller) : (found?.model ?? caller),
+    effort: effortOf(ask.effort) ?? found?.effort ?? effortOf(loop?.effort),
     type: ask.type,
     name: ask.name,
   }
   const record = await sessionRecord($)
   const decision = decide(call, config, record?.sw ?? null, record?.typed ?? NOTHING_TYPED)
   const family: Family = call.family ?? call.caller ?? 'fable'
-  return { config, cwd, decision, family, effort: call.effort }
+  // What the second judgement needs; a fork that passed skips the rules there too.
+  const check: Check =
+    decision.verdict !== 'allow' || decision.rule === 'fork' || decision.rule === 'localSession'
+      ? null
+      : { call, typed: record?.typed ?? NOTHING_TYPED, sw: record?.sw ?? null, rule: decision.rule }
+  return { config, cwd, decision, family, effort: call.effort, check }
 }
 
 export async function showStatus($: EngineInterface): Promise<void> {
@@ -72,7 +85,7 @@ async function dropOld($: EngineInterface, now: number): Promise<void> {
 }
 
 // A message the person typed: its words, and the phrase in it.
-export async function typedMessage($: EngineInterface, raw: string): Promise<void> {
+export async function typedMessage($: EngineInterface, raw: string, origin: string): Promise<void> {
   const config = await loadConfig($)
   const text = cleanTyped(raw)
   const phrase = parsePhrase(text, config.localModels, config.extraPhrases)
@@ -81,18 +94,30 @@ export async function typedMessage($: EngineInterface, raw: string): Promise<voi
 
   let sw = (await sessionRecord($))?.sw ?? null
   let target: string | null = null
+  let refused = false // a local model asked for while there is no local provider
   if (phrase !== null && 'scope' in phrase && phrase.scope === 'session') {
-    target = typeof phrase.target === 'string' ? phrase.target : phrase.target.model
-    sw = { target, at: now }
+    refused = config.server.kind === 'none' && typeof phrase.target !== 'string'
+    if (!refused) {
+      target = typeof phrase.target === 'string' ? phrase.target : phrase.target.model
+      sw = { target, at: now }
+    }
   }
   const record: SessionRecord = { typed: readTyped(text), sw, seenAt: now }
   await $.store.set(`session.${await $.session.id()}`, record)
 
   if (target !== null) $.ui.toast(sessionNotice(config, target))
-  if (phrase !== null && 'ambiguous' in phrase) $.ui.toast(ambiguousNotice(phrase.ambiguous))
+  if (refused) $.ui.toast(notice('noProvider'))
+  if (phrase !== null && 'ambiguous' in phrase) $.ui.toast(notice('ambiguous', { models: phrase.ambiguous.join(', ') }))
+  if (phrase !== null && 'unclear' in phrase) $.ui.toast(notice('unclear'))
   if (phrase !== null && 'scope' in phrase && phrase.scope === 'all') {
-    const offered = phrase.target === 'save' ? await listOffered($, config) : []
-    $.ui.toast(await changeConfig($, base => planAll(base, phrase.target, offered, now)))
+    // A claude -p run can be started by an agent, so it may not change every session.
+    if (origin === 'sdk') {
+      $.ui.toast(notice('allNotTyped'))
+    } else {
+      const offered =
+        phrase.target === 'save' && config.server.kind !== 'none' ? await listOffered($, config) : []
+      $.ui.toast(await changeConfig($, base => planAll(base, phrase.target, offered, now)))
+    }
   }
   await showStatus($)
 }

@@ -1,35 +1,63 @@
-// The model and effort an agent definition file sets.
+// The model and effort an agent definition file sets. A file counts only when
+// Claude Code would load it under that type; a file name alone proves nothing.
 import type { EngineInterface } from 'claude-code'
-import { EFFORTS } from './config'
 import { claudeDir, readIfThere } from './files'
-import { familyOf } from './rules'
+import { effortOf, familyOf } from './rules'
 import type { Effort, Family } from './types'
 
 export type Definition = { model: Family | null; effort: Effort | null }
 
-type Parsed = Definition & { name: string | null }
+type Parsed = Definition & { name: string | null; described: boolean }
+
+type AgentFile = { path: string; folders: string[]; stem: string }
 
 function parse(text: string): Parsed {
   const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
   const field = (key: string) =>
     new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(head)?.[1]?.trim().replace(/^["']|["']$/g, '') || null
-  const effort = field('effort')?.toLowerCase() as Effort | undefined
   return {
     name: field('name'),
+    described: /^description:[ \t]*(?:\S|\r?\n[ \t]+\S)/m.test(head),
     model: familyOf(field('model')), // "inherit" names no family
-    effort: effort !== undefined && effort !== 'none' && EFFORTS.includes(effort) ? effort : null,
+    effort: effortOf(field('effort')),
   }
 }
 
-// <dir>/<type>.md, else the file in <dir> whose name field is the type.
-async function inFolder($: EngineInterface, dir: string, type: string): Promise<Definition | null> {
+// Every .md file under dir, subfolders included, as Claude Code reads them.
+async function agentFiles($: EngineInterface, dir: string, folders: string[]): Promise<AgentFile[]> {
+  const found: AgentFile[] = []
+  for (const entry of await $.fs.list(dir)) {
+    const path = `${dir}/${entry.name}`
+    if (entry.name.endsWith('.md') && entry.kind !== 'dir') {
+      found.push({ path, folders, stem: entry.name.slice(0, -3) })
+    } else if (entry.kind !== 'file' && folders.length < 5) {
+      try {
+        found.push(...(await agentFiles($, path, [...folders, entry.name])))
+      } catch (error) {
+        if (entry.kind === 'dir') throw error // a link to something else is no folder
+      }
+    }
+  }
+  return found
+}
+
+// The first file in dir that Claude Code would load as `type`.
+async function inFolder($: EngineInterface, dir: string, type: string, ofPlugin: boolean): Promise<Definition | null> {
   if (!(await $.fs.exists(dir))) return null
-  const direct = await readIfThere($, `${dir}/${type}.md`)
-  if (direct !== null) return parse(direct)
-  for (const file of await $.fs.list(dir)) {
-    if (!file.name.endsWith('.md')) continue
-    const parsed = parse(await $.fs.read(`${dir}/${file.name}`))
-    if (parsed.name === type) return parsed
+  for (const file of await agentFiles($, dir, [])) {
+    let text: string
+    try {
+      text = await $.fs.read(file.path)
+    } catch {
+      continue // unreadable or a dangling link: not a definition
+    }
+    const parsed = parse(text)
+    // A plugin's agent goes by its name or else its file name, behind its subfolders.
+    // Any other needs a name and a description.
+    const loadedAs = ofPlugin
+      ? [...file.folders, parsed.name ?? file.stem].join(':')
+      : parsed.described ? parsed.name : null
+    if (loadedAs === type) return { model: parsed.model, effort: parsed.effort }
   }
   return null
 }
@@ -50,7 +78,6 @@ async function pluginFolders($: EngineInterface, plugin: string, cwd: string): P
 
 // .claude/agents from cwd upwards, then ~/.claude/agents; for plugin:type the enabled plugin's agents.
 export async function findDefinition($: EngineInterface, type: string, cwd: string): Promise<Definition | null> {
-  if (/[\\/]|\.\./.test(type)) return null
   const from = cwd.replace(/\\/g, '/').replace(/\/+$/, '')
   const colon = type.indexOf(':')
   const folders: string[] = []
@@ -64,8 +91,8 @@ export async function findDefinition($: EngineInterface, type: string, cwd: stri
     folders.push(`${await claudeDir($)}/agents`)
   }
   for (const folder of folders) {
-    const found = await inFolder($, folder, type.slice(colon + 1))
-    if (found !== null) return { model: found.model, effort: found.effort }
+    const found = await inFolder($, folder, type.slice(colon + 1), colon >= 0)
+    if (found !== null) return found
   }
   return null
 }
