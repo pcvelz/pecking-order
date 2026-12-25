@@ -1,0 +1,113 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Claude half warm, local half cool. contrast.test.ts checks every text pair. */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --border: #d2d6dd;
+  --fg-1: #1a1c21;
+  --fg-2: #4a505a;
+  --fg-3: #666c76;
+  --inverse: #22252b;
+  --inverse-fg: #f4f5f7;
+  --ring: #2f5fd0;
+  --claude-bg: #fbeedb;
+  --claude-line: #a98350;
+  --claude-solid: #8a4f00;
+  --local-bg: #def0f7;
+  --local-line: #5e93a9;
+  --local-solid: #095d7e;
+  --on-solid: #ffffff;
+  --grey: #c3c6cd;
+  --on-grey: #2c2f36;
+  --warn: #a3231b;
+  --ok: #1d6b34;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1d21;
+    --surface: #25282e;
+    --border: #3b4049;
+    --fg-1: #eceef2;
+    --fg-2: #b9bfca;
+    --fg-3: #9aa1ac;
+    --inverse: #eceef2;
+    --inverse-fg: #1b1d21;
+    --ring: #8fb0ff;
+    --claude-bg: #35291a;
+    --claude-line: #9c7c4f;
+    --claude-solid: #f2b45a;
+    --local-bg: #14303c;
+    --local-line: #538498;
+    --local-solid: #63c6ea;
+    --on-solid: #16181c;
+    --grey: #5d626c;
+    --on-grey: #f0f1f4;
+    --warn: #ff9a90;
+    --ok: #84d49a;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg-1);
+  font: 13px/18px system-ui, -apple-system, 'Segoe UI', Ubuntu, Cantarell, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* One focus ring for everything reached by keyboard. */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .ui-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--fg-3);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+  .ui-checkbox::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background-color: var(--surface);
+    transform: scale(0);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .ui-checkbox:checked {
+    background-color: var(--fg-1);
+    border-color: var(--fg-1);
+  }
+  .ui-checkbox:checked::before {
+    transform: scale(1);
+  }
+}
