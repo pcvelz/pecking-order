@@ -1,0 +1,220 @@
+import { describe, expect, test } from 'claude-code/testing'
+import { DEFAULT_CONFIG } from './generated/contracts'
+import { decide, isLocalSession, type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
+import type { Config, Effort, Family } from './lib/types'
+
+const FAMILIES: Family[] = ['haiku', 'sonnet', 'opus', 'fable']
+const NOTHING: Typed = { fork: false, families: [], effort: null }
+
+const config = (change: (c: Config) => void = () => {}): Config => {
+  const c = structuredClone(DEFAULT_CONFIG)
+  c.server = { kind: 'splash', url: 'http://127.0.0.1:18170' }
+  c.localModels = {
+    qwen4: { id: 'q4', title: 'Qwen4', context: 0, loadsOnDemand: false, nicknames: [], runCommand: null },
+  }
+  change(c)
+  return c
+}
+
+const call = (change: Partial<Call> = {}): Call => ({
+  via: 'agent',
+  isMain: true,
+  caller: 'fable',
+  callerIsLocal: false,
+  family: 'haiku',
+  effort: 'low',
+  type: 'general-purpose',
+  name: null,
+  ...change,
+})
+
+const typed = (change: Partial<Typed>): Typed => ({ ...NOTHING, ...change })
+
+const run = (c: Partial<Call>, t: Partial<Typed> = {}, sw: SessionSwitch = null, cfg: Config = config()): Decision =>
+  decide(call(c), cfg, sw, typed(t))
+
+const verdict = (d: Decision) => (d.verdict === 'block' ? d.message : d.verdict === 'local' ? `local:${d.via}:${d.model}` : 'allow')
+
+const haikuLocal = config(c => (c.profiles.normal.rows.haiku.local = 'qwen4'))
+
+describe('rule 1: a session on a local model', () => {
+  test('allows everything', () => {
+    const d = run({ callerIsLocal: true, caller: null, family: 'fable', effort: 'max', type: 'fork' }, {}, { target: 'qwen4', at: 1 }, haikuLocal)
+    expect(d).toEqual({ verdict: 'allow', rule: 'localSession' })
+  })
+
+  test('needs both a model without a Claude family and a foreign address', () => {
+    expect(isLocalSession('qwen-35b', 'http://127.0.0.1:18170')).toBe(true)
+    expect(isLocalSession('qwen-35b', undefined)).toBe(false)
+    expect(isLocalSession('qwen-35b', '')).toBe(false)
+    expect(isLocalSession('qwen-35b', 'https://api.anthropic.com')).toBe(false)
+    expect(isLocalSession('qwen-35b', 'https://anthropic.com/v1')).toBe(false)
+    expect(isLocalSession('qwen-35b', 'https://notanthropic.com')).toBe(true)
+    expect(isLocalSession('qwen-35b', 'not a url')).toBe(false)
+    expect(isLocalSession('claude-sonnet-5-6', 'http://127.0.0.1:18170')).toBe(false)
+  })
+})
+
+describe('rule 2: forks', () => {
+  const fork = { type: 'fork', family: 'fable' as const, effort: 'max' as const }
+
+  test('is blocked', () => expect(verdict(run(fork))).toBe('fork'))
+  test('passes when typed, and skips the other rules', () => expect(verdict(run(fork, { fork: true }))).toBe('allow'))
+  test('passes for a main-session proactive- name', () =>
+    expect(verdict(run({ ...fork, name: 'proactive-x' }))).toBe('allow'))
+  test('is blocked for that name from a subagent', () =>
+    expect(verdict(run({ ...fork, name: 'proactive-x', isMain: false }))).toBe('fork'))
+  test('passes when blockForks is off', () =>
+    expect(verdict(run(fork, {}, null, config(c => (c.profiles.normal.blockForks = false))))).toBe('allow'))
+})
+
+describe('rule 3: the session switch', () => {
+  const sw = { target: 'qwen4', at: 5 }
+
+  test('sends to its model whatever the row says', () => {
+    expect(verdict(run({ family: 'fable', effort: 'max' }, {}, sw))).toBe('local:switch:qwen4')
+    expect(verdict(run({ family: 'haiku' }, {}, sw, haikuLocal))).toBe('local:switch:qwen4')
+  })
+
+  test('is ignored when an all phrase came later', () => {
+    expect(verdict(run({}, {}, sw, config(c => (c.allAgentsAt = 9))))).toBe('allow')
+  })
+
+  test('holds when it is not older than the all phrase', () => {
+    expect(verdict(run({}, {}, { target: 'qwen4', at: 10 }, config(c => (c.allAgentsAt = 9))))).toBe('local:switch:qwen4')
+  })
+
+  test('a typed family passes it and is judged as Claude', () => {
+    expect(verdict(run({ family: 'haiku' }, { families: ['haiku'] }, sw))).toBe('allow')
+  })
+
+  test('a typed family still meets the row route', () => {
+    expect(verdict(run({ family: 'haiku' }, { families: ['haiku'] }, sw, haikuLocal))).toBe('local:row:qwen4')
+  })
+})
+
+describe('rule 4: the row', () => {
+  test('sends to the local model, before the Claude rules', () => {
+    expect(verdict(run({ caller: 'haiku', effort: 'max' }, {}, null, haikuLocal))).toBe('local:row:qwen4')
+  })
+
+  test('is off while the switch says claude: judged by the effort of the row', () => {
+    const sw = { target: 'claude', at: 1 }
+    expect(verdict(run({ effort: 'medium' }, {}, sw, haikuLocal))).toBe('allow')
+    expect(verdict(run({ effort: 'high' }, {}, sw, haikuLocal))).toBe('effortTooHigh')
+  })
+
+  test('is ignored without a server', () => {
+    const c = config(c => {
+      c.server = { kind: 'none', url: '' }
+      c.profiles.normal.rows.haiku.local = 'qwen4'
+    })
+    expect(verdict(run({ effort: 'medium' }, {}, null, c))).toBe('allow')
+    expect(verdict(run({ effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
+  })
+
+  test('uses the profile in use', () => {
+    const c = config(c => {
+      c.profile = 'save'
+      c.profiles.save.rows.haiku.local = 'qwen4'
+    })
+    expect(verdict(run({}, {}, null, c))).toBe('local:row:qwen4')
+  })
+})
+
+describe('rule 5: lower models only', () => {
+  test('allows only a strictly lower family, and never Fable', () => {
+    for (const caller of FAMILIES) {
+      for (const family of FAMILIES) {
+        const d = run({ caller, family })
+        const lower = FAMILIES.indexOf(family) < FAMILIES.indexOf(caller)
+        expect(verdict(d), `${caller} starts ${family}`).toBe(lower ? 'allow' : 'notLower')
+      }
+    }
+  })
+
+  test('names both', () => {
+    expect(run({ caller: 'sonnet', family: 'sonnet' })).toEqual({
+      verdict: 'block',
+      message: 'notLower',
+      vars: { caller: 'Sonnet', family: 'Sonnet' },
+    })
+  })
+
+  test('can be switched off', () => {
+    const c = config(c => (c.profiles.normal.onlyLowerModels = false))
+    expect(verdict(run({ caller: 'sonnet', family: 'sonnet' }, {}, null, c))).toBe('allow')
+  })
+
+  test('an unknown caller is the lowest one, so everything is blocked', () => {
+    for (const family of [...FAMILIES, null]) {
+      expect(verdict(run({ caller: null, family })), String(family)).toBe('notLower')
+    }
+  })
+
+  test('a call of unknown family is judged as the caller', () => {
+    expect(verdict(run({ caller: 'sonnet', family: null }))).toBe('notLower')
+  })
+})
+
+describe('rule 6: effort none', () => {
+  test('blocks', () => {
+    const c = config(c => (c.profiles.normal.onlyLowerModels = false))
+    expect(run({ family: 'fable' }, {}, null, c)).toEqual({ verdict: 'block', message: 'effortNone', vars: { family: 'Fable' } })
+  })
+
+  test('typed fable from an Opus session: allowed at low, too high at medium', () => {
+    const t = { families: ['fable' as const] }
+    expect(verdict(run({ caller: 'opus', family: 'fable', effort: 'low' }, t))).toBe('allow')
+    expect(run({ caller: 'opus', family: 'fable', effort: 'medium' }, t)).toEqual({
+      verdict: 'block',
+      message: 'effortTooHigh',
+      vars: { family: 'Fable', max: 'low', asked: 'medium' },
+    })
+  })
+
+  test('holds at spawn, where effort does not', () => {
+    expect(verdict(run({ via: 'spawn', caller: 'opus', family: 'fable' }, {}, null, config(c => (c.profiles.normal.onlyLowerModels = false))))).toBe('effortNone')
+    expect(verdict(run({ via: 'spawn', family: 'haiku', effort: 'max' }))).toBe('allow')
+    expect(verdict(run({ via: 'spawn', family: 'haiku', effort: null }, { effort: 'high' }))).toBe('allow')
+  })
+})
+
+describe('rule 7: typed effort', () => {
+  const t = { families: ['opus' as const], effort: 'high' as const }
+
+  test('the typed level is allowed above the row', () => {
+    expect(verdict(run({ family: 'opus', effort: 'high' }, t))).toBe('allow')
+  })
+
+  test('another level is blocked, lower too', () => {
+    expect(run({ family: 'opus', effort: 'low' }, t)).toEqual({
+      verdict: 'block',
+      message: 'typedEffort',
+      vars: { max: 'high', asked: 'low' },
+    })
+  })
+
+  test('max never counts', () => {
+    expect(verdict(run({ effort: 'xhigh' }, { effort: 'max' }))).toBe('effortTooHigh')
+  })
+})
+
+describe('rule 8: the row maximum', () => {
+  test('allows up to it', () => {
+    for (const effort of ['low', 'medium'] as Effort[]) expect(verdict(run({ effort }))).toBe('allow')
+  })
+
+  test('blocks above it', () => {
+    expect(run({ effort: 'high' })).toEqual({
+      verdict: 'block',
+      message: 'effortTooHigh',
+      vars: { family: 'Haiku', max: 'medium', asked: 'high' },
+    })
+  })
+
+  test('an unknown effort is allowed and marked', () => {
+    expect(run({ effort: null })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
+    expect(run({ effort: null }, { effort: 'high' })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
+  })
+})
