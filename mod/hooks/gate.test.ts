@@ -38,6 +38,8 @@ type World = {
   storeFails?: () => boolean
   // What the engine does beneath an Agent call; its answer is the call's result.
   inside?: (e: any) => Promise<unknown>
+  // ids the local server lists; without it, the server does not respond.
+  serves?: string[]
 }
 
 // Everything beneath the mod: files in memory, and records of what was shown.
@@ -67,6 +69,11 @@ function world(on: any, w: World = {}) {
   on('session.model', () => ({ value: w.model ?? 'claude-fable-5-1' }))
   on('settings.read', () => ({ value: { enabledPlugins: w.plugins ?? {} } }))
   on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: 'acceptEdits', version: 1 } }))
+  if (w.serves) {
+    // What a local run reads on its way to the command.
+    on('session.info', () => ({ value: { platform: 'linux' } }))
+    on('state.get', { plugin: 'engine', key: 'rules' }, () => ({ value: { value: { rules: [], directories: [] }, version: 1 } }))
+  }
   on('fs.exists', (_: unknown, e: { path: string }) => ({
     value: files.has(e.path) || [...files.keys()].some(f => f.startsWith(`${e.path}/`)),
   }))
@@ -94,6 +101,7 @@ function world(on: any, w: World = {}) {
   })
   on('agent.offer', () => ({ isOffered: true }))
   on('http.fetch', () => {
+    if (w.serves) return { value: { status: 200, text: JSON.stringify({ data: w.serves.map((id) => ({ id })) }) } }
     throw new Error('no server')
   })
   on('ui.toast', (_: unknown, e: { text?: string }) => {
@@ -267,6 +275,17 @@ describe('the Agent tool', () => {
     world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
     expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4')
+  })
+
+  test('a local run is noted as sent to the model, not as blocked', async ($, on) => {
+    const w = world(on, { serves: ['q4'], files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Haiku is routed to Qwen4')
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'local', text: 'Sent to Qwen4.' },
+    ])
   })
 
   test('a session on a local model is allowed everything', async ($, on) => {

@@ -1,5 +1,6 @@
 import { FAMILY_LABEL } from '../generated/contracts'
 import { applyAll, type AllTarget } from './config'
+import { isReserved } from './models'
 import { notice } from './messages'
 import { asked, instructed, negated, quoted } from './sentence'
 import type { Config, LocalModel } from './types'
@@ -50,8 +51,11 @@ function matchModel(words: string[], models: Record<string, LocalModel>): { matc
   for (let used = words.length; used > 0; used--) {
     const name = squash(words.slice(0, used).join(''))
     if (name.length < 3) continue
-    const matches = Object.entries(models).filter(([key, model]) =>
-      [key, model.title, model.id.split(/[\\/]/).pop()!, ...model.nicknames].some(n => squash(n).startsWith(name)),
+    // A model going by a reserved word is never matched: the phrase belongs to the switch.
+    const matches = Object.entries(models).filter(
+      ([key, model]) =>
+        ![model.title, ...model.nicknames].some(isReserved) &&
+        [key, model.title, model.id.split(/[\\/]/).pop()!, ...model.nicknames].some(n => squash(n).startsWith(name)),
     )
     if (matches.length > 0) return { matches, used }
   }

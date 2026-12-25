@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The one window: it listens for config-changed and calls the commands of main.rs.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

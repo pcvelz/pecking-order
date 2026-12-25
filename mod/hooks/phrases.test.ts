@@ -123,6 +123,17 @@ describe('parsePhrase', () => {
     test(JSON.stringify(text), () => expect(parse(text)).toEqual(expected))
   }
 
+  test('a title or nickname that is a reserved word is never matched', () => {
+    const models = {
+      qwen4: model('Claude', 'q4'),
+      qwen38: model('Qwen3.8', 'q38', ['save']),
+    }
+    expect(parsePhrase('agents on claud', models, NONE)).toBeNull()
+    expect(parsePhrase('agents on sav', models, NONE)).toBeNull()
+    expect(parsePhrase('agents on claude', models, NONE)).toEqual(session('claude'))
+    expect(parsePhrase('all agents on save', models, NONE)).toEqual(all('save'))
+  })
+
   test('a word that starts with a digit is never dropped from a name', () => {
     const one = { qwen4: MODELS.qwen4 }
     expect(parsePhrase('agents on qwen 3.8', one, NONE)).toEqual({ unclear: true })

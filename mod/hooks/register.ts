@@ -81,6 +81,7 @@ export const register: Register = on => {
 
     let deny: string
     let verdict: 'block' | 'local' = 'block'
+    let sent: string | null = null
     if (decision.verdict === 'block') {
       deny = render(decision.message, decision.vars)
     } else if (decision.verdict === 'local' && e.isolation === 'worktree') {
@@ -98,9 +99,13 @@ export const register: Register = on => {
           })
         : ({ kind: 'missing' } as const)
       deny = localDeny(decision, result, config, family)
-      if (result.kind === 'command') verdict = 'local'
+      if (result.kind === 'command') {
+        verdict = 'local'
+        sent = titleOf(config, decision.model)
+      }
     }
-    await note($, { family, effort, verdict, text: firstLine(deny) })
+    // A run handed to a local model is noted as sent to it; a block keeps its first line.
+    await note($, { family, effort, verdict, text: sent === null ? firstLine(deny) : `Sent to ${sent}.` })
     return { deny }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: render('gateFailed') }))
 

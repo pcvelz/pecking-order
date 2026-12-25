@@ -15,7 +15,10 @@ type Entry = {
 
 // llama.cpp router states in which the model cannot be asked for.
 const UNUSABLE = ['downloading', 'incomplete']
-const RESERVED = ['claude', 'save', 'normal']
+export const RESERVED = ['claude', 'save', 'normal']
+
+/** True for a name the typed phrases use themselves, in any case and with spaces around it. */
+export const isReserved = (name: string) => RESERVED.includes(name.trim().toLowerCase())
 
 const isFilePath = (id: string) => /^(\.{0,2}[\\/]|[a-z]:[\\/])|\.gguf$/i.test(id)
 const baseName = (path: string) => path.split(/[\\/]/).pop() || path
