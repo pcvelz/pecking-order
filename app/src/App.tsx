@@ -11,6 +11,7 @@ import { FIT } from './Matrix.tsx'
 import { gateFrom, usageFrom } from './records.ts'
 
 const BROKEN = 'config.json cannot be read. The last good settings are shown.'
+const NEVER_READ = 'config.json cannot be read. The defaults are shown.'
 const NEWER = 'These settings were written by a newer version of Pecking Order.'
 
 const PROBLEM: Partial<Record<'saved' | 'broken' | 'newer' | 'conflict', string>> = {
@@ -26,7 +27,8 @@ const POLL_MS = 1500
 const ANSWER_OLD_MS = 30_000
 
 function useConfig(backend: Backend) {
-  const [state, setState] = React.useState<{ config: Config; broken: boolean; newer: boolean } | null>(null)
+  // problem: why the file itself is not what is shown
+  const [state, setState] = React.useState<{ config: Config; wasRead: boolean; problem: string | null } | null>(null)
   const latest = React.useRef(0)
   const reload = React.useCallback(async () => {
     const mine = ++latest.current
@@ -34,9 +36,11 @@ function useConfig(backend: Backend) {
     if (mine !== latest.current) return // a later read is under way
     const config = text === null ? null : toConfig(text)
     const newer = text !== null && config === null && isNewerConfig(text)
-    setState((old) =>
-      config ? { config, broken: false, newer: false } : { config: old?.config ?? DEFAULT_CONFIG, broken: true, newer },
-    )
+    setState((old) => {
+      if (config) return { config, wasRead: true, problem: null }
+      const wasRead = old?.wasRead ?? false
+      return { config: old?.config ?? DEFAULT_CONFIG, wasRead, problem: newer ? NEWER : wasRead ? BROKEN : NEVER_READ }
+    })
   }, [backend])
   return { state, reload }
 }
@@ -163,7 +167,7 @@ export function App({ backend }: { backend: Backend }) {
   )
 
   if (!state) return null
-  const notice = problem ?? (state.newer ? NEWER : state.broken ? BROKEN : null)
+  const notice = problem ?? state.problem
 
   return (
     // the see-through panel of macOS turns solid when the table has to scroll

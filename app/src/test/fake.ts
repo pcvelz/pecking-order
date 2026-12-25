@@ -45,6 +45,11 @@ export class FakeBackend implements Backend {
 
   change(plan: (config: Config) => Config) {
     this.file = JSON.stringify(plan(this.config))
+    this.touch()
+  }
+
+  /** The panel hears that the file changed. */
+  touch() {
     for (const listener of this.listeners) listener()
   }
 
@@ -63,8 +68,12 @@ export class FakeBackend implements Backend {
     this.writes++
   }
 
-  async getJson(url: string) {
+  /** how long each question may take */
+  waits: number[] = []
+
+  async getJson(url: string, timeoutMs: number) {
     this.asked.push(url)
+    this.waits.push(timeoutMs)
     if (this.serves === null) throw new Error('refused')
     return { data: this.serves.map((id) => ({ id })) }
   }

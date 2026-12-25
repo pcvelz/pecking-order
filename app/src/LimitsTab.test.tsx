@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -143,6 +143,35 @@ describe('Limits tab', () => {
     expect(screen.getByRole('alert').textContent).toContain('config.json cannot be read')
     await user.click(box('Opus', 'high'))
     expect(backend.file).toBe('{ broken')
+  })
+
+  it('says which settings it shows for a broken file: the defaults, or the last good ones', async () => {
+    const never = new FakeBackend('{ broken')
+    await open(never)
+    expect(screen.getByRole('alert').textContent).toBe('config.json cannot be read. The defaults are shown.')
+    // reading it again does not turn the defaults into good settings
+    never.touch()
+    await new Promise((done) => setTimeout(done, 50))
+    expect(screen.getByRole('alert').textContent).toBe('config.json cannot be read. The defaults are shown.')
+    cleanup()
+
+    const once = new FakeBackend(sample())
+    await open(once)
+    once.file = '{ broken'
+    once.touch()
+    expect((await screen.findByRole('alert')).textContent).toBe('config.json cannot be read. The last good settings are shown.')
+    expect(box('Haiku', 'Qwen4')).toBeTruthy()
+  })
+
+  it('a checkbox changes the profile in use, also right after a switch of profile', async () => {
+    const backend = new FakeBackend(sample({ profile: 'save' }))
+    const user = await open(backend)
+    await connected()
+    // the profile changes in the file before the panel has read it again
+    backend.meanwhile = (c) => ({ ...c, profile: 'normal' })
+    await user.click(screen.getByRole('checkbox', { name: 'Block forks' }))
+    await waitFor(() => expect(backend.config.profiles.normal.blockForks).toBe(false))
+    expect(backend.config.profiles.save.blockForks).toBe(true)
   })
 
   it('says a newer version wrote the settings, and writes nothing', async () => {

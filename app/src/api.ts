@@ -19,7 +19,7 @@ export interface Backend {
   readConfig(): Promise<string>
   /** Writes only when the file still is `expected`, else throws Conflict. */
   writeConfig(expected: string, next: string): Promise<void>
-  getJson(url: string): Promise<unknown>
+  getJson(url: string, timeoutMs: number): Promise<unknown>
   readRecords(): Promise<Records>
   /** Resolves to the function that stops listening. */
   onConfigChanged(listener: () => void): Promise<() => void>
@@ -40,7 +40,7 @@ export const tauriBackend: Backend = {
       throw error
     }
   },
-  getJson: (url) => invoke('get_json', { url }),
+  getJson: (url, timeoutMs) => invoke('get_json', { url, timeoutMs }),
   readRecords: () => invoke<Records>('read_records'),
   onConfigChanged: (listener) => listen('config-changed', listener),
   fit: (height) => void invoke('fit', { height }),
@@ -117,8 +117,8 @@ export async function askServer(backend: Backend, config: Config): Promise<Offer
   const answers: unknown[] = []
   const engine = {
     http: {
-      fetch: async (url: string) => {
-        const body = await backend.getJson(url)
+      fetch: async (url: string, { timeoutMs }: { timeoutMs: number }) => {
+        const body = await backend.getJson(url, timeoutMs)
         answers.push(body)
         return { status: 200, text: JSON.stringify(body) }
       },

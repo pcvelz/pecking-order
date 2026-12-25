@@ -172,7 +172,7 @@ export function LimitsTab({
   }
 
   const setRule = (rule: 'onlyLowerModels' | 'blockForks', value: boolean) =>
-    void apply((c) => withProfile(c, config.profile, { [rule]: value }))
+    void apply((c) => withProfile(c, c.profile, { [rule]: value }))
 
   const setKind = (next: Server['kind']) =>
     void apply((c) => ({

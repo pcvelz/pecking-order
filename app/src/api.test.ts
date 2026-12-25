@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest'
 
 import { pickEffort } from '../../mod/hooks/lib/config.ts'
-import { createWriter } from './api.ts'
+import { askServer, createWriter } from './api.ts'
 import { FakeBackend, sample } from './test/fake.ts'
+
+describe('asking the server', () => {
+  it('waits as long as the gate does, so both call the same server down', async () => {
+    const backend = new FakeBackend()
+    await askServer(backend, sample({ server: { kind: 'llamacpp', url: 'http://127.0.0.1:9931' } }))
+    expect(backend.asked).toEqual(['http://127.0.0.1:9931/v1/models', 'http://127.0.0.1:9931/models'])
+    expect(backend.waits).toEqual([3000, 1500])
+  })
+})
 
 describe('writer', () => {
   it('runs clicks one after the other, so none is lost', async () => {

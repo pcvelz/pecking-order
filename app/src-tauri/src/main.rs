@@ -14,8 +14,8 @@ use tauri::{Emitter, Manager, State, Theme};
 
 use files::{Conflict, Records};
 
-/// How long a local server may take to answer.
-const SERVER_TIMEOUT: Duration = Duration::from_secs(3);
+/// A local server never gets longer than this to answer.
+const LONGEST_WAIT: Duration = Duration::from_secs(10);
 /// How often the config file is looked at for changes made elsewhere.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 
@@ -37,13 +37,16 @@ fn read_records(dir: State<DataDir>) -> Records {
 }
 
 /// The page may not reach the server itself; this asks it for its model list.
+/// The page passes the gate's own waiting time, so both agree on "down".
 #[tauri::command(async)]
-fn get_json(url: String) -> Result<Value, String> {
+fn get_json(url: String, timeout_ms: u64) -> Result<Value, String> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("not an http address".into());
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(SERVER_TIMEOUT))
+        .timeout_global(Some(Duration::from_millis(timeout_ms).min(LONGEST_WAIT)))
+        // an error status is judged below
+        .http_status_as_error(false)
         // a local server is not behind a proxy
         .proxy(None)
         // the command only asks the configured server; a redirect goes nowhere
@@ -51,8 +54,9 @@ fn get_json(url: String) -> Result<Value, String> {
         .build()
         .into();
     let mut answer = agent.get(&url).call().map_err(|error| error.to_string())?;
-    if answer.status().is_redirection() {
-        return Err("the server redirected".into());
+    // as the gate: only 200 is an answer, so not a redirect or an error page either
+    if answer.status() != 200 {
+        return Err(format!("the server answered {}", answer.status()));
     }
     answer.body_mut().read_json().map_err(|error| error.to_string())
 }
@@ -154,11 +158,41 @@ mod tests {
                 other
             ),
         );
-        let answer = get_json(format!("http://127.0.0.1:{}/v1/models", port));
+        let answer = get_json(format!("http://127.0.0.1:{}/v1/models", port), 3000);
         assert!(
             answer.is_err(),
             "a redirect must be an error, got {:?}",
             answer.map(|value| value.to_string())
         );
+    }
+
+    #[test]
+    fn only_200_counts_as_an_answer() {
+        for (status, good) in [("200 OK", true), ("401 Unauthorized", false), ("500 Internal Server Error", false)] {
+            let here = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = here.local_addr().unwrap().port();
+            let body = "{\"data\":[]}";
+            serve(
+                here,
+                format!(
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    status,
+                    body.len(),
+                    body
+                ),
+            );
+            let answer = get_json(format!("http://127.0.0.1:{}/v1/models", port), 3000);
+            assert_eq!(answer.is_ok(), good, "{}: {:?}", status, answer);
+        }
+    }
+
+    #[test]
+    fn a_silent_server_is_given_up_after_the_asked_time() {
+        let here = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = here.local_addr().unwrap().port();
+        let start = std::time::Instant::now();
+        // the listener takes the connection and never answers
+        assert!(get_json(format!("http://127.0.0.1:{}/models", port), 300).is_err());
+        assert!(start.elapsed() < std::time::Duration::from_millis(1500));
     }
 }

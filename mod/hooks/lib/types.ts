@@ -75,6 +75,6 @@ export type LocalInput = {
 
 export type LocalResult =
   // resume is '' when the model has a runCommand: the gate then leaves out the follow-up line.
-  |{ kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
+  | { kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
   | { kind: 'down' }
   | { kind: 'missing' }
