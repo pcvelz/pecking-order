@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_CONFIG, HELP } from '../../mod/hooks/generated/contracts.ts'
 import { App } from './App.tsx'
@@ -177,6 +177,10 @@ describe('Limits tab', () => {
     const user = await open(backend)
     await user.selectOptions(screen.getByRole('combobox', { name: 'Local AI provider' }), 'llamacpp')
     await waitFor(() => expect(backend.config.server.url).toBe('http://127.0.0.1:8000'))
+    // the address stays out of sight until the state of the server is clicked
+    await connected()
+    expect(screen.queryByRole('textbox', { name: 'Server address' })).toBeNull()
+    await user.click(button('Server connected, address'))
     const input = screen.getByRole('textbox', { name: 'Server address' })
     await user.clear(input)
     await user.type(input, 'http://box:1234{Enter}')
@@ -260,14 +264,16 @@ describe('Limits tab', () => {
   it('shows the usage figures with their age', async () => {
     const backend = new FakeBackend(sample())
     backend.records.usage = { fiveHour: 42, sevenDay: null, at: Date.now() - 3 * 60_000 }
-    await open(backend)
-    await waitFor(() => expect(screen.getByTestId('usage').textContent).toBe('5-hour 42%week -3 min ago'))
+    const user = await open(backend)
+    await waitFor(() => expect(screen.getByTestId('usage').textContent).toBe('5-hour 42%week -'))
+    await user.hover(screen.getByTestId('usage'))
+    expect((await screen.findByRole('tooltip')).textContent).toBe(`${HELP.usage} Seen 3 min ago.`)
   })
 
   it('shows the two install lines without gate.json', async () => {
     const backend = new FakeBackend(sample())
     await open(backend)
-    expect(screen.getByTestId('gate').textContent).toContain('Not installed')
+    expect(screen.getByTestId('gate').textContent).toBe('Gate not installed')
     expect(screen.getByText('/plugin marketplace add pcvelz/pecking-order')).toBeTruthy()
     expect(screen.getByText('/plugin install pecking-order@pecking-order')).toBeTruthy()
   })
@@ -275,16 +281,18 @@ describe('Limits tab', () => {
   it('counts the gate as seen recently for 24 hours', async () => {
     const backend = new FakeBackend(sample())
     backend.records.gate = { version: '0.1.0', seenAt: Date.now() - 2 * 3_600_000 }
-    await open(backend)
-    await waitFor(() => expect(screen.getByTestId('gate').textContent).toBe('Gate 0.1.0, seen 2 h ago'))
+    const user = await open(backend)
+    await waitFor(() => expect(screen.getByTestId('gate').textContent).toBe('Gate active'))
     expect(screen.queryByText('/plugin install pecking-order@pecking-order')).toBeNull()
+    await user.hover(screen.getByTestId('gate'))
+    expect((await screen.findByRole('tooltip')).textContent).toBe(`${HELP.gateStatus} Version 0.1.0, seen 2 h ago.`)
   })
 
   it('says when the gate was not seen for more than a day', async () => {
     const backend = new FakeBackend(sample())
     backend.records.gate = { version: '0.1.0', seenAt: Date.now() - 50 * 3_600_000 }
     await open(backend)
-    await waitFor(() => expect(screen.getByTestId('gate').textContent).toBe('Gate 0.1.0, not seen for 2 days'))
+    await waitFor(() => expect(screen.getByTestId('gate').textContent).toBe('Gate not seen for 2 days'))
   })
 
   it('survives half-written records', async () => {
@@ -292,10 +300,47 @@ describe('Limits tab', () => {
     backend.records = { activity: [null, 5, { at: 'x' }], usage: [], gate: { version: 1 } }
     await open(backend)
     expect(screen.getByTestId('usage').textContent).toBe('5-hour -week -')
-    expect(screen.getByTestId('gate').textContent).toContain('Not installed')
+    expect(screen.getByTestId('gate').textContent).toBe('Gate not installed')
   })
 
-  // WebKit (the window on macOS) tabs to a button or checkbox only when it says it may.
+  it('asks the server again when the panel opens, but not every time', async () => {
+    const backend = new FakeBackend(sample())
+    await open(backend)
+    await connected()
+    const asked = backend.asked.length
+    window.dispatchEvent(new Event('focus'))
+    expect(backend.asked).toHaveLength(asked)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    window.dispatchEvent(new Event('focus'))
+    now.mockRestore()
+    expect(backend.asked.length).toBeGreaterThan(asked)
+    expect(screen.getByText('connected')).toBeTruthy()
+  })
+
+  it('Escape closes what is on top first, and the panel last', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    await connected()
+    await user.click(button('Save'))
+    await screen.findByRole('dialog')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await user.click(button('Qwen4'))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Short name' })).toBeNull()
+    expect(backend.did).toEqual([])
+    await user.keyboard('{Escape}')
+    expect(backend.did).toEqual(['hide'])
+  })
+
+  it('Quit stops the app', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    await user.click(button('Quit'))
+    expect(backend.did).toEqual(['quit'])
+  })
+
+  // WebKit (the panel on macOS) tabs to a button or checkbox only when it says it may.
   it('every button and checkbox is in the tab order in WebKit too', async () => {
     const backend = new FakeBackend(sample())
     const user = await open(backend)
@@ -311,6 +356,7 @@ describe('Limits tab', () => {
     const backend = new FakeBackend(sample())
     const user = await open(backend)
     await connected()
+    await user.click(button('Server connected, address'))
     const seen = new Set<string>()
     for (let i = 0; i < 40; i++) {
       await user.tab()

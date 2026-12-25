@@ -9,11 +9,15 @@ import { HoverTip } from './ui/hover-tip'
 
 const ROWS = [...FAMILIES].reverse() // the highest first
 
-const LABEL = 'w-[68px] shrink-0 pl-1'
-const EFFORT_CELL = 'w-[54px] shrink-0'
-const LOCAL_CELL = 'min-w-[92px] flex-1 basis-0'
+const LABEL = 'w-[52px] shrink-0'
+const EFFORT_CELL = 'flex-1 basis-0'
+const LOCAL_CELL = 'min-w-[54px] flex-1 basis-0'
 // The fixed part: label, six effort cells and the gap to the local half.
-const FIXED = 'sticky left-0 z-10 flex shrink-0 bg-bg pr-2'
+const FIXED = 'sticky left-0 z-10 flex shrink-0'
+/** With more models than this the local half scrolls under the fixed part, which then needs a background. */
+export const FIT = 2
+
+const SHORT: Record<Effort, string> = { none: 'none', low: 'low', medium: 'med', high: 'high', xhigh: 'xhi', max: 'max' }
 
 type BoxState = 'active' | 'remembered' | 'off'
 
@@ -54,7 +58,7 @@ function Box({
         <span
           aria-hidden="true"
           className={cn(
-            'grid h-6 w-6 place-content-center rounded-[6px] border-[1.5px]',
+            'grid h-[18px] w-[18px] place-content-center rounded-[5px] border-[1.5px]',
             'group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring',
             state === 'off' &&
               cn('bg-surface group-hover:border-2', half === 'claude' ? 'border-claude-line' : 'border-local-line'),
@@ -65,7 +69,7 @@ function Box({
           )}
         >
           {state !== 'off' && (
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
               {active ? MARK.check : MARK.dash}
             </svg>
           )}
@@ -118,9 +122,9 @@ function Title({
   }
 
   return (
-    <div data-model={name} className={cn(LOCAL_CELL, 'flex h-10 flex-col items-center justify-center px-1')}>
+    <div data-model={name} className={cn(LOCAL_CELL, 'flex h-6 flex-col items-center justify-center px-0.5 text-[11px]')}>
       {draft === null ? (
-        <HoverTip content={fullName} side="top">
+        <HoverTip content={missing ? `${fullName} (not offered now)` : fullName} side="top">
           <button
             type="button"
             tabIndex={0}
@@ -128,7 +132,7 @@ function Title({
               done.current = false
               setDraft(title)
             }}
-            className={cn('max-w-full truncate rounded px-1 font-semibold', missing ? 'text-fg-3' : 'text-fg-1')}
+            className={cn('max-w-full truncate rounded px-0.5 font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
           >
             {title}
           </button>
@@ -144,12 +148,15 @@ function Title({
           onBlur={() => finish(true)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') finish(true)
-            if (event.key === 'Escape') finish(false)
+            if (event.key === 'Escape') {
+              event.stopPropagation() // it ends the typing, not the panel
+              finish(false)
+            }
           }}
           className="w-full min-w-0 rounded border border-local-line bg-surface px-1 text-center font-semibold"
         />
       )}
-      {missing && <span className="whitespace-nowrap text-[11px] leading-3 text-fg-2">not offered now</span>}
+      {missing && <span className="sr-only">not offered now</span>}
     </div>
   )
 }
@@ -176,29 +183,32 @@ export function Matrix({
   const titleOf = (key: string) => (Object.hasOwn(config.localModels, key) ? config.localModels[key]!.title : key)
   const isMissing = (key: string) => !Object.hasOwn(config.localModels, key) || (offered !== null && !offered.includes(key))
 
+  const fixed = cn(FIXED, local && 'pr-1.5', models.length > FIT && 'bg-bg')
+  const claude = cn('bg-claude', local ? 'w-[168px]' : 'w-[292px]')
+
   return (
-    <div data-testid="matrix-scroll" className="overflow-x-auto scroll-pl-[400px] pb-1">
+    <div data-testid="matrix-scroll" className="overflow-x-auto scroll-pl-[226px]">
       <div className={cn('flex flex-col', local ? 'min-w-full w-max' : 'w-max')}>
-        <div className="flex">
-          <div className={FIXED}>
+        <div className="flex text-[11px]">
+          <div className={fixed}>
             <div className={LABEL} />
-            <div className="w-[324px] rounded-t-lg bg-claude pt-2 text-center font-semibold">Claude</div>
+            <div className={cn(claude, 'rounded-t-lg pt-1 text-center font-semibold')}>Claude</div>
           </div>
           {local && (
-            <div className="flex flex-1 justify-center rounded-t-lg bg-local pt-2 font-semibold">
-              {/* stays in view when the models run past the window */}
-              <span className="sticky left-[408px] right-3 px-3">Local</span>
+            <div className="flex flex-1 justify-center rounded-t-lg bg-local pt-1 font-semibold">
+              {/* stays in view when the models run past the panel */}
+              <span className="sticky left-[234px] right-2 px-2">Local</span>
             </div>
           )}
         </div>
 
         <div className="flex">
-          <div className={FIXED}>
+          <div className={fixed}>
             <div className={LABEL} />
-            <div className="flex bg-claude">
+            <div className={cn(claude, 'flex')}>
               {EFFORTS.map((effort) => (
-                <div key={effort} className={cn(EFFORT_CELL, 'flex h-10 items-center justify-center text-fg-2')}>
-                  {effort}
+                <div key={effort} className={cn(EFFORT_CELL, 'flex h-6 items-center justify-center text-[10.5px] text-fg-2')}>
+                  {SHORT[effort]}
                 </div>
               ))}
             </div>
@@ -216,7 +226,7 @@ export function Matrix({
                 />
               ))}
               {models.length === 0 && (
-                <div className="flex h-10 min-w-[140px] flex-1 items-center justify-center text-fg-2">No models yet</div>
+                <div className="flex h-6 min-w-[100px] flex-1 items-center justify-center text-[11px] text-fg-2">No models yet</div>
               )}
             </div>
           )}
@@ -227,10 +237,10 @@ export function Matrix({
           const routed = local && row.local !== null
           const last = index === ROWS.length - 1
           return (
-            <div key={family} role="radiogroup" aria-label={FAMILY_LABEL[family]} onKeyDown={moveFocus} className="flex h-10">
-              <div className={FIXED}>
+            <div key={family} role="radiogroup" aria-label={FAMILY_LABEL[family]} onKeyDown={moveFocus} className="flex h-[27px]">
+              <div className={fixed}>
                 <div className={cn(LABEL, 'flex items-center font-semibold')}>{FAMILY_LABEL[family]}</div>
-                <div className={cn('flex bg-claude', last && 'rounded-b-lg')}>
+                <div className={cn(claude, 'flex', last && 'rounded-b-lg')}>
                   {EFFORTS.map((effort) => {
                     const state: BoxState = row.effort !== effort ? 'off' : routed ? 'remembered' : 'active'
                     const help =

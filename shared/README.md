@@ -28,7 +28,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 
 ## Writing the file
 
-The window and the gate both write it. Each reads the file again, changes only its own part, writes a temporary
+The menu and the gate both write it. Each reads the file again, changes only its own part, writes a temporary
 file beside it and renames that into place. A reader that finds broken JSON uses its last good copy.
 
 ## Messages and help texts

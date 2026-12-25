@@ -7,6 +7,8 @@ import './index.css'
 import { initializeInputModality } from './lib/inputModality'
 
 initializeInputModality()
+// macOS draws its own panel behind the page; elsewhere the page draws it.
+if (/Macintosh/.test(navigator.userAgent)) document.documentElement.dataset.os = 'mac'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

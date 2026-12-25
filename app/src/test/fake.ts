@@ -77,4 +77,17 @@ export class FakeBackend implements Backend {
     this.listeners.add(listener)
     return () => void this.listeners.delete(listener)
   }
+
+  /** what was asked of the panel itself */
+  did: string[] = []
+
+  fit() {}
+
+  hide() {
+    this.did.push('hide')
+  }
+
+  quit() {
+    this.did.push('quit')
+  }
 }

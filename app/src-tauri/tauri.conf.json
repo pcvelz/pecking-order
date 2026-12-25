@@ -10,14 +10,22 @@
     "beforeDevCommand": "npm run dev"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
         "title": "Pecking Order",
-        "width": 860,
-        "height": 560,
-        "minWidth": 720,
-        "minHeight": 480
+        "width": 372,
+        "height": 440,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "visibleOnAllWorkspaces": true,
+        "shadow": true,
+        "windowEffects": { "effects": ["popover", "acrylic"], "state": "active", "radius": 12 }
       }
     ],
     "security": {

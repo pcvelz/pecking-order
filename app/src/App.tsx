@@ -1,13 +1,14 @@
 import * as React from 'react'
 
-import { DEFAULT_CONFIG, HELP } from '../../mod/hooks/generated/contracts.ts'
+import { DEFAULT_CONFIG } from '../../mod/hooks/generated/contracts.ts'
 import { remember, type Offered } from '../../mod/hooks/lib/models.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 import { ActivityTab } from './ActivityTab.tsx'
 import { askServer, createWriter, isNewerConfig, toConfig, type Backend, type Outcome, type Plan, type Records } from './api.ts'
+import { cn } from './lib/utils'
 import { LimitsTab, type ServerState } from './LimitsTab.tsx'
+import { FIT } from './Matrix.tsx'
 import { gateFrom, usageFrom } from './records.ts'
-import { PageTabs } from './ui/page-tabs'
 
 const BROKEN = 'config.json cannot be read. The last good settings are shown.'
 const NEWER = 'These settings were written by a newer version of Pecking Order.'
@@ -20,6 +21,9 @@ const PROBLEM: Partial<Record<'saved' | 'broken' | 'newer' | 'conflict', string>
 
 /** How often the records, and as a safety net the config, are read again. */
 const POLL_MS = 1500
+
+/** Opening the panel asks the server again when its last answer is older than this. */
+const ANSWER_OLD_MS = 30_000
 
 function useConfig(backend: Backend) {
   const [state, setState] = React.useState<{ config: Config; broken: boolean; newer: boolean } | null>(null)
@@ -37,7 +41,11 @@ function useConfig(backend: Backend) {
   return { state, reload }
 }
 
-function useServer(backend: Backend, config: Config | undefined, apply: (plan: Plan) => Promise<Outcome>): ServerState {
+function useServer(
+  backend: Backend,
+  config: Config | undefined,
+  apply: (plan: Plan) => Promise<Outcome>,
+): ServerState & { refreshIfOld: () => void } {
   const kind = config?.server.kind ?? 'none'
   const url = config?.server.url ?? ''
   const key = `${kind} ${url}`
@@ -47,11 +55,15 @@ function useServer(backend: Backend, config: Config | undefined, apply: (plan: P
   const current = React.useRef(config)
   current.current = config
 
-  const ask = React.useCallback(() => {
+  const askedAt = React.useRef(0)
+
+  const ask = React.useCallback((quiet = false) => {
     const mine = ++latest.current
     const asked = current.current
     if (!asked || asked.server.kind === 'none') return
-    setAnswered(null)
+    askedAt.current = Date.now()
+    // quiet: the last answer stays on show until the new one is in
+    if (!quiet) setAnswered(null)
     running.current = askServer(backend, asked).then((listed) => {
       if (mine !== latest.current) return listed
       setAnswered({ key: `${asked.server.kind} ${asked.server.url}`, listed })
@@ -64,14 +76,17 @@ function useServer(backend: Backend, config: Config | undefined, apply: (plan: P
   }, [backend, apply])
 
   // on start and when the provider or the address changes, not in a loop
-  React.useEffect(ask, [ask, key])
+  React.useEffect(() => ask(), [ask, key])
 
   const fresh = answered?.key === key ? answered : null
   return {
     status: kind === 'none' ? 'none' : !fresh ? 'asking' : fresh.listed ? 'connected' : 'down',
     listed: kind === 'none' ? null : (fresh?.listed ?? null),
     answer: () => running.current,
-    refresh: ask,
+    refresh: () => ask(),
+    refreshIfOld: () => {
+      if (Date.now() - askedAt.current > ANSWER_OLD_MS) ask(true)
+    },
   }
 }
 
@@ -81,7 +96,7 @@ export function App({ backend }: { backend: Backend }) {
   const [problem, setProblem] = React.useState<string | null>(null)
   const [records, setRecords] = React.useState<Records>({ activity: [], usage: null, gate: null })
   const [now, setNow] = React.useState(Date.now)
-  const [tab, setTab] = React.useState<'limits' | 'activity'>('limits')
+  const [showAll, setShowAll] = React.useState(false)
 
   const apply = React.useCallback(
     async (plan: Plan) => {
@@ -117,41 +132,62 @@ export function App({ backend }: { backend: Backend }) {
 
   const server = useServer(backend, state?.config, apply)
 
+  // The app stays in the menu bar for days: ask the server again when the panel opens.
+  const refresh = React.useRef(server.refreshIfOld)
+  refresh.current = server.refreshIfOld
+  React.useEffect(() => {
+    const onFocus = () => refresh.current()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (showAll) setShowAll(false)
+      else backend.hide()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [backend, showAll])
+
+  const observer = React.useRef<ResizeObserver>()
+  const content = React.useCallback(
+    (element: HTMLElement | null) => {
+      observer.current?.disconnect()
+      if (!element) return
+      observer.current = new ResizeObserver(() => backend.fit(Math.ceil(element.getBoundingClientRect().height)))
+      observer.current.observe(element)
+    },
+    [backend],
+  )
+
   if (!state) return null
   const notice = problem ?? (state.newer ? NEWER : state.broken ? BROKEN : null)
 
   return (
-    <div className="flex h-full flex-col">
-      <PageTabs
-        aria-label="Views"
-        idPrefix="tab"
-        controls="panel"
-        value={tab}
-        onValueChange={setTab}
-        items={[
-          { value: 'limits', label: 'Limits' },
-          { value: 'activity', label: 'Activity', help: HELP.activity },
-        ]}
-      />
+    // the see-through panel of macOS turns solid when the table has to scroll
+    <main ref={content} className={cn(Object.keys(state.config.localModels).length > FIT && 'rounded-xl bg-bg')}>
       {notice && (
-        <div role="alert" className="border-b border-border bg-surface px-4 py-2 font-medium text-warn">
+        <div role="alert" className="px-3.5 pt-2.5 font-medium text-warn">
           {notice}
         </div>
       )}
-      <main id="panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="min-h-0 flex-1 overflow-y-auto">
-        {tab === 'limits' ? (
-          <LimitsTab
-            config={state.config}
-            server={server}
-            usage={usageFrom(records.usage)}
-            gate={gateFrom(records.gate)}
-            now={now}
-            apply={apply}
-          />
-        ) : (
-          <ActivityTab records={records.activity} />
-        )}
-      </main>
-    </div>
+      {showAll ? (
+        <ActivityTab records={records.activity} now={now} onBack={() => setShowAll(false)} />
+      ) : (
+        <LimitsTab
+          config={state.config}
+          server={server}
+          usage={usageFrom(records.usage)}
+          gate={gateFrom(records.gate)}
+          activity={records.activity}
+          now={now}
+          apply={apply}
+          onActivity={() => setShowAll(true)}
+          onQuit={() => backend.quit()}
+        />
+      )}
+    </main>
   )
 }

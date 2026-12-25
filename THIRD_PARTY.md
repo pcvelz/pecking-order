@@ -2,14 +2,12 @@
 
 ## cc-switch
 
-The window uses parts of [cc-switch](https://github.com/farion1231/cc-switch), commit `22b5befb9417`.
+The menu uses parts of [cc-switch](https://github.com/farion1231/cc-switch), commit `22b5befb9417`.
 Only the files below are taken from it. Comments are translated to English, and each copy says what was changed.
 The name, the icon and the texts of cc-switch are not used.
 
 | File here | Taken from | What was kept |
 |---|---|---|
-| `app/src/ui/page-tabs.tsx` | `src/components/ui/page-tabs.tsx` | The underline tabs, with a help text per tab |
-| `app/src/ui/sliding-indicator.tsx` | `src/components/ui/sliding-indicator.tsx` | The sliding underline |
 | `app/src/ui/checkbox.tsx` | `src/components/ui/checkbox.tsx` | The checkbox |
 | `app/src/ui/hover-tip.tsx` | `src/components/ui/hover-tip.tsx` | The hover and keyboard tip |
 | `app/src/ui/tooltip.tsx` | `src/components/ui/tooltip.tsx` | The tooltip |

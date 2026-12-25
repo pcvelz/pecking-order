@@ -26,6 +26,7 @@
   --on-grey: #2c2f36;
   --warn: #a3231b;
   --ok: #1d6b34;
+  --ok-solid: #2f9e4f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -53,20 +54,30 @@
   }
 }
 
-html,
-body,
-#root {
-  height: 100%;
+html {
+  background: transparent;
 }
 
+/* The panel grows with its content; the app sizes its window to it. */
 body {
   margin: 0;
+  overflow: hidden;
   background: var(--bg);
   color: var(--fg-1);
   font: 13px/18px system-ui, -apple-system, 'Segoe UI', Ubuntu, Cantarell, sans-serif;
   user-select: none;
   -webkit-user-select: none;
   cursor: default;
+}
+
+[data-os='mac'] body {
+  background: transparent;
+}
+
+.hairline {
+  height: 1px;
+  margin: 0 14px;
+  background: color-mix(in srgb, var(--fg-1) 13%, transparent);
 }
 
 .selectable {
@@ -110,5 +121,35 @@ body {
   }
   .ui-checkbox:checked::before {
     transform: scale(1);
+  }
+  /* The same checkbox, drawn as a switch. */
+  .ui-checkbox.switch {
+    position: relative;
+    display: inline-block;
+    width: 30px;
+    height: 18px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--grey);
+    transition: background-color 120ms;
+  }
+  .ui-checkbox.switch::before {
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background: #ffffff;
+    -webkit-mask: none;
+    mask: none;
+    transform: none;
+    transition: transform 120ms;
+  }
+  .ui-checkbox.switch:checked {
+    background: var(--ok-solid);
+  }
+  .ui-checkbox.switch:checked::before {
+    transform: translateX(12px);
   }
 }

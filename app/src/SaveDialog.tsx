@@ -37,7 +37,10 @@ export function SaveDialog({
   }, [])
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape') onCancel()
+    if (event.key === 'Escape') {
+      event.stopPropagation() // it closes the dialog, not the panel
+      onCancel()
+    }
     if (event.key !== 'Tab') return
     // the focus stays inside
     const stops = [...ref.current!.querySelectorAll<HTMLElement>('select, button:not(:disabled)')]
@@ -56,12 +59,12 @@ export function SaveDialog({
         aria-modal="true"
         aria-labelledby="save-dialog-title"
         onKeyDown={onKeyDown}
-        className="w-[360px] rounded-xl border border-border bg-surface p-5 shadow-2xl"
+        className="w-full rounded-xl border border-border bg-surface p-4 shadow-2xl"
       >
         <h2 id="save-dialog-title" className="m-0 text-[15px] font-semibold">
           Save needs a local model
         </h2>
-        <p className="mb-4 mt-2 text-fg-2">Pick the local model these subagents run on.</p>
+        <p className="mb-3 mt-1.5 text-fg-2">Pick the local model these subagents run on.</p>
         {problem ? (
           <p className="m-0 font-medium">{problem}</p>
         ) : (

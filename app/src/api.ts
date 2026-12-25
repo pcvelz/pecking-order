@@ -23,6 +23,11 @@ export interface Backend {
   readRecords(): Promise<Records>
   /** Resolves to the function that stops listening. */
   onConfigChanged(listener: () => void): Promise<() => void>
+  /** Makes the panel as tall as its content. */
+  fit(height: number): void
+  /** Puts the panel away; the icon stays. */
+  hide(): void
+  quit(): void
 }
 
 export const tauriBackend: Backend = {
@@ -38,6 +43,9 @@ export const tauriBackend: Backend = {
   getJson: (url) => invoke('get_json', { url }),
   readRecords: () => invoke<Records>('read_records'),
   onConfigChanged: (listener) => listen('config-changed', listener),
+  fit: (height) => void invoke('fit', { height }),
+  hide: () => void invoke('hide'),
+  quit: () => void invoke('quit'),
 }
 
 /** The config a text stands for; null when it is broken. */

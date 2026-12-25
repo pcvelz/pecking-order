@@ -4,6 +4,7 @@
 mod files;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
+mod panel;
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -63,11 +64,23 @@ fn main() {
     let dir = files::data_dir(|name| std::env::var(name).ok()).expect("no home folder");
     files::remove_old_runs(&dir, SystemTime::now());
 
-    tauri::Builder::default()
-        .manage(DataDir(dir.clone()))
-        .invoke_handler(tauri::generate_handler![read_config, write_config, read_records, get_json])
+    let app = tauri::Builder::default();
+    // One icon, however often the app is started. macOS sees to that itself.
+    #[cfg(not(target_os = "macos"))]
+    let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| panel::reopen(app)));
+    app.manage(DataDir(dir.clone()))
+        .invoke_handler(tauri::generate_handler![
+            read_config,
+            write_config,
+            read_records,
+            get_json,
+            panel::fit,
+            panel::hide,
+            panel::quit
+        ])
         .setup(move |app| {
-            let window = app.get_webview_window("main").expect("the main window");
+            panel::build(app)?;
+            let window = app.get_webview_window(panel::LABEL).expect("the panel");
             #[cfg(target_os = "linux")]
             rendering.configure_webview(window.as_ref());
             // The window follows the system; this pins it, for pictures of both.
@@ -90,8 +103,14 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Pecking Order");
+        .build(tauri::generate_context!())
+        .expect("error while starting Pecking Order")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                panel::reopen(_app);
+            }
+        });
 }
 
 #[cfg(test)]
