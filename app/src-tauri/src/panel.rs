@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, LogicalSize, Manager, PhysicalPosition, Rect, WebviewWindow, WindowEvent};
+use tauri::{App, AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Rect, WebviewWindow, WindowEvent};
 
 pub const LABEL: &str = "main";
 const TRAY: &str = "tray";
@@ -52,10 +52,17 @@ pub fn corner(free: Area, panel: (f64, f64), gap: f64, at_bottom: bool) -> (f64,
     (free.x + free.w - panel.0 - gap, y)
 }
 
-fn move_to(window: &WebviewWindow, (x, y): (f64, f64)) {
-    // Windows counts a border around the panel that nobody sees.
+/// `scale` is that of the screen the panel goes to.
+fn move_to(window: &WebviewWindow, (x, y): (f64, f64), scale: f64) {
+    // macOS would divide by the scale of the screen the panel is on now.
+    if cfg!(target_os = "macos") {
+        let _ = window.set_position(LogicalPosition::new(x / scale, y / scale));
+        return;
+    }
+    // Windows counts a border around the panel that nobody sees. On Linux the two
+    // positions are of different moments, so there their difference means nothing.
     let border = match (window.inner_position(), window.outer_position()) {
-        (Ok(inner), Ok(outer)) => (f64::from(inner.x - outer.x), f64::from(inner.y - outer.y)),
+        (Ok(inner), Ok(outer)) if cfg!(windows) => (f64::from(inner.x - outer.x), f64::from(inner.y - outer.y)),
         _ => (0.0, 0.0),
     };
     let _ = window.set_position(PhysicalPosition::new(x - border.0, y - border.1));
@@ -72,31 +79,30 @@ fn move_to_corner(window: &WebviewWindow, height: f64) {
         w: area.size.width as f64,
         h: area.size.height as f64,
     };
-    move_to(window, corner(free, (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)));
+    move_to(window, corner(free, (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)), scale);
 }
 
 fn move_to_icon(window: &WebviewWindow, height: f64) {
     let panel = window.state::<Panel>();
     let Some(icon) = *panel.icon.lock().unwrap() else { return move_to_corner(window, height) };
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let at = icon.position.to_physical::<f64>(scale);
-    let size = icon.size.to_physical::<f64>(scale);
+    // already physical: the scale changes nothing here
+    let at = icon.position.to_physical::<f64>(1.0);
+    let size = icon.size.to_physical::<f64>(1.0);
     let icon = Area { x: at.x, y: at.y, w: size.width, h: size.height };
     let centre = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
     let monitors = window.available_monitors().unwrap_or_default();
-    let Some(screen) = monitors
+    let Some((screen, scale)) = monitors
         .iter()
-        .map(|one| Area {
-            x: one.position().x as f64,
-            y: one.position().y as f64,
-            w: one.size().width as f64,
-            h: one.size().height as f64,
+        .map(|one| {
+            let (at, size) = (one.position(), one.size());
+            let area = Area { x: at.x as f64, y: at.y as f64, w: size.width as f64, h: size.height as f64 };
+            (area, one.scale_factor())
         })
-        .find(|one| centre.0 >= one.x && centre.0 < one.x + one.w && centre.1 >= one.y && centre.1 < one.y + one.h)
+        .find(|(one, _)| centre.0 >= one.x && centre.0 < one.x + one.w && centre.1 >= one.y && centre.1 < one.y + one.h)
     else {
-        return;
+        return move_to_corner(window, height);
     };
-    move_to(window, place(icon, (WIDTH * scale, height * scale), screen, GAP * scale));
+    move_to(window, place(icon, (WIDTH * scale, height * scale), screen, GAP * scale), scale);
 }
 
 fn height_of(window: &WebviewWindow) -> f64 {

@@ -303,6 +303,29 @@ describe('Limits tab', () => {
     expect(screen.getByTestId('gate').textContent).toBe('Gate not installed')
   })
 
+  it('keeps the activity when gate.json is missing or half-written', async () => {
+    const backend = new FakeBackend(sample())
+    const at = Date.now() - 60_000
+    backend.records.activity = [{ at, project: 'p', family: 'fable', effort: 'low', verdict: 'block', text: 'Blocked: Fable subagents are off.' }]
+    await open(backend)
+    expect(await screen.findByText('Fable subagents are off.')).toBeTruthy()
+    expect(button('Show all')).toBeTruthy()
+    expect(screen.getByText('/plugin install pecking-order@pecking-order')).toBeTruthy()
+  })
+
+  it('an address in use stays when the server answers meanwhile', async () => {
+    const backend = new FakeBackend(sample())
+    backend.serves = null
+    const user = await open(backend)
+    await screen.findByText('not responding')
+    expect(button('Server not responding, address').getAttribute('aria-expanded')).toBe('true')
+    await user.click(screen.getByRole('textbox', { name: 'Server address' }))
+    backend.serves = [QWEN4.id]
+    await user.click(button('Ask the server again'))
+    await connected()
+    expect(screen.getByRole('textbox', { name: 'Server address' })).toBeTruthy()
+  })
+
   it('asks the server again when the panel opens, but not every time', async () => {
     const backend = new FakeBackend(sample())
     await open(backend)

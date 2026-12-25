@@ -133,6 +133,7 @@ export function LimitsTab({
   // Down: nothing is offered. Still asking: nothing is greyed yet.
   const offered = server.status === 'asking' ? null : offeredKeys(config, server.listed)
   const seen = gate !== null && now - gate.seenAt < SEEN_RECENTLY
+  const addressOpen = showAddress || server.status === 'down'
 
   // The focus goes back to Save once the panel behind the dialog can take it again.
   const wasOpen = React.useRef(false)
@@ -272,7 +273,7 @@ export function LimitsTab({
               <button
                 type="button"
                 tabIndex={0}
-                aria-expanded={showAddress}
+                aria-expanded={addressOpen}
                 aria-label={`Server ${STATUS[server.status]}, address`}
                 onClick={() => setShowAddress(!showAddress)}
                 className={cn(
@@ -292,8 +293,9 @@ export function LimitsTab({
               </select>
             </HoverTip>
           </div>
-          {kind !== 'none' && (showAddress || server.status === 'down') && (
-            <div className="flex items-center gap-2">
+          {kind !== 'none' && addressOpen && (
+            // once in use it stays, also when the server answers meanwhile
+            <div className="flex items-center gap-2" onFocus={() => setShowAddress(true)}>
               <Address url={config.server.url} onChange={(url) => void apply((c) => ({ ...c, server: { ...c.server, url } }))} />
               <button
                 type="button"
@@ -310,7 +312,7 @@ export function LimitsTab({
           )}
         </Section>
 
-        {gate ? (
+        {(gate || activity.length > 0) && (
           <Section className="gap-1.5">
             <div className="flex items-center justify-between text-caption">
               <h2 className="m-0 font-semibold text-fg-2">Lately</h2>
@@ -324,7 +326,8 @@ export function LimitsTab({
             </div>
             <Recent records={activity} now={now} />
           </Section>
-        ) : (
+        )}
+        {!gate && (
           <Section className="gap-1">
             <div>To install the gate, type this in Claude Code:</div>
             <pre className="selectable m-0 whitespace-pre-wrap break-all font-mono text-[11px] leading-4 text-fg-2">
