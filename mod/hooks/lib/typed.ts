@@ -66,9 +66,13 @@ const levelsIn = (found: string[]) => {
   return LEVELS.filter(level => words.includes(level))
 }
 
-// Matches that are not negated in their clause.
+// Matches that are not negated or questioned in their clause.
 const meant = (text: string, patterns: RegExp[]) =>
-  patterns.flatMap(p => [...text.matchAll(p)].filter(match => !negated(text, match.index)).map(match => match[0]))
+  patterns.flatMap(p =>
+    [...text.matchAll(p)]
+      .filter(match => !negated(text, match.index) && !asked(text, match.index))
+      .map(match => match[0]),
+  )
 
 function typedEffort(text: string): Effort | null {
   // "xhigh" is no English word, so it counts on its own, except in a question.

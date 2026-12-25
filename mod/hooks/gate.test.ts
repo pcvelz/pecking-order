@@ -32,6 +32,8 @@ type World = {
   onRename?: (to: string, files: Map<string, string>) => void
   cwd?: () => string
   started?: (agentId: string) => void
+  // Spawns the engine never answers: next() inside the mod hangs.
+  hang?: (agentId: string) => boolean
   storeFails?: () => boolean
   // What the engine does beneath an Agent call; its answer is the call's result.
   inside?: (e: any) => Promise<unknown>
@@ -110,6 +112,7 @@ function world(on: any, w: World = {}) {
     ran.push(e.prompt)
     const agentId = e.resume?.agentId ?? `a${++agents}`
     w.started?.(agentId)
+    if (w.hang?.(agentId)) return new Promise(() => {})
     return { model: 'm', agentId }
   })
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
@@ -397,7 +400,18 @@ describe('the second judgement, on what really runs', () => {
     await type($, 'ask fable')
     const id = (await agent($, { model: 'fable' })).result
     await type($, 'carry on')
-    expect(await request($, id, 'claude-fable-5-1', 'medium')).toBe('')
+    expect(await request($, id, 'claude-fable-5-1', 'low')).toBe('')
+  })
+
+  test('a typed family does not lift the effort maximum', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-opus-5-5')
+    await type($, 'ask fable')
+    const id = (await agent($, { model: 'fable' })).result
+    await type($, 'carry on')
+    expect(await request($, id, 'claude-fable-5-1', 'high')).toBe(
+      render('effortTooHigh', { family: 'Fable', max: 'low', asked: 'high' }),
+    )
   })
 
   test('a typed effort is not blocked the second time', async ($, on) => {
@@ -466,6 +480,27 @@ describe('the second judgement, on what really runs', () => {
     await agent($)
     expect(await early).toBe(NOT_LOWER)
     expect(w.requests).toEqual([])
+  })
+
+  test('a spawn that never settles does not hold up later first requests', async ($, on) => {
+    let hangNext = true
+    const w = world(on, {
+      hang: () => {
+        const hang = hangNext
+        hangNext = false
+        return hang
+      },
+    })
+    await step($, 'claude-sonnet-5-6')
+    void spawn($) // never settles; its entry must be cleared when a wait runs out
+    const a = (await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).agentId
+    const waiting = request($, a, 'claude-haiku-5-5')
+    await w.clock.advance(2000) // the wait runs out; the stale entry is cleared
+    expect(await waiting).toBe('')
+    const b = (await spawn($, { workflow: { runId: 'wf_1', agentIndex: 2 } })).agentId
+    const fast = request($, b, 'claude-haiku-5-5')
+    await expect(Promise.race([fast, new Promise(r => setTimeout(() => r('still waiting'), 100))])).resolves.toBe('')
+    expect(w.requests).toEqual([a, b])
   })
 
   test('an error in the second judgement stops it', async ($, on) => {
