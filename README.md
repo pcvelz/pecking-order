@@ -4,12 +4,12 @@
 
 ### Decides which Claude model may start which subagent, at what effort, and which subagents run on your own local model instead.
 
-A gate that runs inside Claude Code, and a settings window for macOS, Windows and Linux.
+A plugin that checks each subagent before it starts, and a settings window for macOS, Windows and Linux.
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Claude Code 2.1.339+](https://img.shields.io/badge/Claude%20Code-2.1.339%2B-D97757)
 
-**[Install](#install) · [What it does](#what-it-does) · [Profiles](#profiles) · [The table](#the-table) · [Local models](#local-models) · [Phrases](#phrases) · [Messages](#messages-you-may-see) · [Switch it off](#switch-it-off) · [Requirements](#requirements)**
+**[Install](#install) · [What it does](#what-it-does) · [Profiles](#profiles) · [The table](#the-table) · [Local models](#local-models) · [First local run](#your-first-local-run) · [Phrases](#phrases) · [Messages](#messages-you-may-see) · [Switch it off](#switch-it-off) · [Requirements](#requirements)**
 
 </div>
 
@@ -19,7 +19,9 @@ Pecking Order is for people who use Claude Code and want to decide what their su
 
 The limits apply as soon as you install it, before you set anything up: a subagent must use a lower model than its caller, forks are blocked, there are no Fable subagents, Opus subagents run at low effort at most, and Sonnet and Haiku at medium.
 
-It is a guardrail: it stops the agent in normal work and is not a security boundary. It is not made by or affiliated with Anthropic.
+A subagent call that names no model counts as the caller's own model, after the agent type's own setting. With "lower models only" on, it is then blocked and Claude has to name a lower one. A Haiku session can start no Claude subagents unless you type the model's name.
+
+It catches an agent's ordinary mistakes; it is not a security boundary. It is not made by or affiliated with Anthropic.
 
 ## What It Does
 
@@ -37,13 +39,13 @@ A subagent routed to a local model never falls back to Claude. If the server is 
 
 ## Install
 
-The mod is the gate. Install it in Claude Code:
+The plugin does the checking. This page calls it the gate. Install it in Claude Code; it is active at once, without a restart.
 
 ```bash
 # 1. Register the marketplace
 /plugin marketplace add pcvelz/pecking-order
 
-# 2. Install the mod
+# 2. Install the plugin
 /plugin install pecking-order@pecking-order
 ```
 
@@ -54,7 +56,7 @@ The two share only files under `~/.claude/pecking-order/`, so neither needs the 
 ### Uninstall
 
 ```bash
-# Removes the mod
+# Removes the plugin
 /plugin uninstall pecking-order@pecking-order
 
 # Removes the marketplace
@@ -65,9 +67,9 @@ Your settings in `~/.claude/pecking-order/` stay in place. Delete the folder if 
 
 ### Troubleshooting
 
-1. Read the block message. The first line says what happened, the second what to do. See [Messages you may see](#messages-you-may-see).
+1. Read the block message. The first line says what happened, the rest what to do. See [Messages you may see](#messages-you-may-see).
 2. Look at the window. It shows whether the gate is installed and was seen recently, and Activity lists what was blocked and why.
-3. A local model that answers but cannot use tools: start llama.cpp with `--jinja`.
+3. A local model that answers but cannot use tools: check that llama.cpp runs with `--jinja`. Current builds have it on by default.
 4. Open an issue on [GitHub](https://github.com/pcvelz/pecking-order/issues) with the message you got.
 
 ## Profiles
@@ -105,6 +107,8 @@ The window has one row per Claude model and one active box per row: the highest 
 
 Here Haiku subagents run on the local model Qwen4. The greyed-out box `[-]` is the Claude setting it remembers.
 
+A row set to a local model is outside the lower-model and effort limits: its subagents run locally whatever the caller or the effort, and typing an effort changes nothing there.
+
 The same texts as in the table below show in the window when you hover over a control.
 
 <!-- controls:start -->
@@ -128,12 +132,12 @@ The same texts as in the table below show in the window when you hover over a co
 | Phrases | Type "agents on &lt;model&gt;" or "agents on claude" to switch this session. Put "all" in front to change the saved settings for every session. |
 <!-- controls:end -->
 
-### What you type yourself
+### Typed model names, efforts and forks
 
-Some limits lift for one prompt when you ask for the bigger setting:
+What you type changes the limits for that one prompt:
 
 - **A model's name**, for example "fable" or "opus", lets that model through the lower-model rule. A model set to none is then allowed up to low effort.
-- **An effort**, such as "opus high" or "effort: high", makes the subagent use exactly that level, also above the row's limit. This does not work for "max", or when you name more than one level.
+- **An effort**, such as "opus high" or "effort: high", fixes the level: the subagent must run at exactly that level, so a lower or a higher call is blocked. The level may be above the row's limit. "max" never counts, and naming more than one level fixes nothing.
 - **"fork" or "forked"** allows a fork.
 
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
@@ -151,11 +155,83 @@ Pick your server under **Local AI provider**. The window reads the list of model
 
 | Server | Notes |
 |--------|-------|
-| **Splash** | Lists only the loaded model. A model seen once stays in your settings, marked "not offered now". |
-| **llama.cpp** | Start it with `--jinja`, or the model cannot use tools. In router mode, a listed model that is not loaded counts as available. |
+| **[Splash](https://github.com/incoai/splash)** | Apple silicon Macs. Lists only the loaded model. A model seen once stays in your settings, marked "not offered now". |
+| **[llama.cpp](https://github.com/ggml-org/llama.cpp)** | Needs `--jinja`, or the model cannot use tools. Current builds have it on by default. In router mode, a listed model that is not loaded counts as available. |
 | **None** | Hides the local boxes. Your choices are kept. |
 
 Without settings there is no local server, so nothing runs locally until you add one.
+
+### Your first local run
+
+1. Start a server, one of these two, and leave it running.
+
+   [Splash](https://github.com/incoai/splash), at `http://127.0.0.1:8000`:
+
+   ```bash
+   brew install incoai/tap/splash
+   splash serve --model unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_M
+   ```
+
+   [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/master/tools/server), at `http://127.0.0.1:9931`, with the path of your own model file:
+
+   ```bash
+   llama-server -m /path/to/model.gguf --alias qwen --jinja
+   ```
+
+2. Open the window and pick the server under **Local AI provider**.
+3. Check the server address next to it. Enter your own if the server listens somewhere else.
+4. On the Haiku row, tick a box under Local.
+5. In a session that runs on a higher model than Haiku, ask: "Use a Haiku subagent to list the files in this folder."
+
+Claude's call is blocked with `Blocked: Haiku is routed to Qwen.`, where "Qwen" is your model's short name. Claude then runs the command from that message in the background; Claude Code may ask you to approve it. When the command ends, Claude has the answer. The window lists the run under Activity.
+
+#### Without the window
+
+Save this as `~/.claude/pecking-order/config.json`. It is the default settings with one llama.cpp model on the Haiku row of the Normal profile.
+
+```json
+{
+  "version": 1,
+  "profile": "normal",
+  "profiles": {
+    "normal": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": { "effort": "none", "local": null, "lastLocal": null },
+        "opus": { "effort": "low", "local": null, "lastLocal": null },
+        "sonnet": { "effort": "medium", "local": null, "lastLocal": null },
+        "haiku": { "effort": "medium", "local": "qwen", "lastLocal": "qwen" }
+      }
+    },
+    "save": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": { "effort": "none", "local": null, "lastLocal": null },
+        "opus": { "effort": "low", "local": null, "lastLocal": null },
+        "sonnet": { "effort": "medium", "local": null, "lastLocal": null },
+        "haiku": { "effort": "medium", "local": null, "lastLocal": null }
+      }
+    }
+  },
+  "allAgentsAt": null,
+  "server": { "kind": "llamacpp", "url": "http://127.0.0.1:9931" },
+  "localModels": {
+    "qwen": {
+      "id": "qwen",
+      "title": "Qwen",
+      "context": 0,
+      "loadsOnDemand": false,
+      "nicknames": [],
+      "runCommand": null
+    }
+  },
+  "extraPhrases": { "on": {}, "off": [] }
+}
+```
+
+`id` is the name the server knows the model by: for llama.cpp the `--alias`, for Splash the `--model` value. For Splash, also set `kind` to `splash` and `url` to its address. Then ask for a Haiku subagent as in step 5.
 
 ### What a local run may do
 
@@ -184,8 +260,10 @@ Type one of these anywhere in a message. "qwen4" stands for the short name of on
 
 The phrases also work over SSH, where the window cannot be seen.
 
+- "save" and "normal" work only with "all".
+- "all my agents", or any other wording than the three with "all", switches this session only.
 - The last one typed wins and holds until the next one, also after you resume the session.
-- A phrase with "all" overrides switches typed earlier in any session. It always shows a notice that says what changed. "all subagents" and "all the agents" work too.
+- A phrase with "all" overrides switches typed earlier in any session. It always shows a notice that says what changed. "all agents", "all subagents" and "all the agents" count.
 - Upper case, spaces, dots and dashes in the name are ignored, and the start of a name is enough. If it fits more than one model, nothing changes and a notice lists them. If it fits none, nothing happens.
 - "don't", "not" or "never" earlier in the same sentence cancels the phrase.
 - Every switch shows a short notice. While a session switch is set, the status line says so and how to undo it.
@@ -193,7 +271,7 @@ The phrases also work over SSH, where the window cannot be seen.
 
 ## Messages you may see
 
-Every block is two lines: what happened, then what to do. These are first lines, with example names filled in.
+The first line says what happened, the rest what to do. These are first lines, with example names filled in.
 
 | First line | What to do |
 |------------|------------|
@@ -211,11 +289,11 @@ Every block is two lines: what happened, then what to do. These are first lines,
 
 ## Settings file
 
-The settings are one JSON file, `~/.claude/pecking-order/config.json`, or `pecking-order/config.json` under `CLAUDE_CONFIG_DIR` when that is set. The window writes it, and so does a phrase with "all". The mod reads it directly.
+The settings are one JSON file, `~/.claude/pecking-order/config.json`, or `pecking-order/config.json` under `CLAUDE_CONFIG_DIR` when that is set. The window writes it, and so does a phrase with "all". The gate reads it directly.
 
 Without a file, the Normal limits apply with no local server. If the file is broken, the last good copy is used. If there is none, you get the defaults and a notice, once per session.
 
-You can also edit it by hand. The fields are described in the [config reference](shared/README.md), and [default-config.json](shared/default-config.json) is what applies without a file. Some things live only here: extra names for a model, phrases of your own, and your own command for a local run.
+You can also edit it by hand. The fields are described in the [config reference](shared/README.md), and [default-config.json](shared/default-config.json) is what applies without a file. Extra names for a model, phrases of your own and your own command for a local run can also be set here. With your own command, what a local run may do is up to that command.
 
 ## Switch it off
 
@@ -229,8 +307,8 @@ You can also edit it by hand. The fields are described in the [config reference]
 ## Requirements
 
 - **Claude Code 2.1.339 or newer.**
-- **macOS, Windows or Linux.** The mod needs no bash, jq or Python.
-- **For local models only:** a Splash or llama.cpp server. llama.cpp needs `--jinja`.
+- **macOS, Windows or Linux.** The gate needs no bash, jq or Python.
+- **For local models only:** a Splash server (Apple silicon Macs) or a llama.cpp server with `--jinja`.
 
 ## Credits
 
