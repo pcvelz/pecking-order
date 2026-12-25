@@ -46,19 +46,38 @@ fn pinned() -> bool {
     std::env::var_os("PECKING_ORDER_PINNED").is_some()
 }
 
-/// Linux does not say where the icon is: the corner most bars keep their icons in.
-fn move_to_corner(window: &WebviewWindow) {
+/// The right corner where a bar keeps its icons: at the bottom on Windows, at the top elsewhere.
+pub fn corner(free: Area, panel: (f64, f64), gap: f64, at_bottom: bool) -> (f64, f64) {
+    let y = if at_bottom { free.y + free.h - panel.1 - gap } else { free.y + gap };
+    (free.x + free.w - panel.0 - gap, y)
+}
+
+fn move_to(window: &WebviewWindow, (x, y): (f64, f64)) {
+    // Windows counts a border around the panel that nobody sees.
+    let border = match (window.inner_position(), window.outer_position()) {
+        (Ok(inner), Ok(outer)) => (f64::from(inner.x - outer.x), f64::from(inner.y - outer.y)),
+        _ => (0.0, 0.0),
+    };
+    let _ = window.set_position(PhysicalPosition::new(x - border.0, y - border.1));
+}
+
+/// Linux never says where the icon is, and Windows not while the icon is tucked away.
+fn move_to_corner(window: &WebviewWindow, height: f64) {
     let Ok(Some(screen)) = window.primary_monitor() else { return };
-    let gap = (GAP * screen.scale_factor()) as i32;
-    let width = (WIDTH * screen.scale_factor()) as i32;
+    let scale = screen.scale_factor();
     let area = screen.work_area();
-    let x = area.position.x + area.size.width as i32 - width - gap;
-    let _ = window.set_position(PhysicalPosition::new(x, area.position.y + gap));
+    let free = Area {
+        x: area.position.x as f64,
+        y: area.position.y as f64,
+        w: area.size.width as f64,
+        h: area.size.height as f64,
+    };
+    move_to(window, corner(free, (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)));
 }
 
 fn move_to_icon(window: &WebviewWindow, height: f64) {
     let panel = window.state::<Panel>();
-    let Some(icon) = *panel.icon.lock().unwrap() else { return move_to_corner(window) };
+    let Some(icon) = *panel.icon.lock().unwrap() else { return move_to_corner(window, height) };
     let scale = window.scale_factor().unwrap_or(1.0);
     let at = icon.position.to_physical::<f64>(scale);
     let size = icon.size.to_physical::<f64>(scale);
@@ -77,8 +96,7 @@ fn move_to_icon(window: &WebviewWindow, height: f64) {
     else {
         return;
     };
-    let (x, y) = place(icon, (WIDTH * scale, height * scale), screen, GAP * scale);
-    let _ = window.set_position(PhysicalPosition::new(x, y));
+    move_to(window, place(icon, (WIDTH * scale, height * scale), screen, GAP * scale));
 }
 
 fn height_of(window: &WebviewWindow) -> f64 {
@@ -119,8 +137,22 @@ pub fn fit(window: WebviewWindow, height: f64) {
     if (height - height_of(&window)).abs() < 1.0 {
         return;
     }
-    let _ = window.set_size(LogicalSize::new(WIDTH, height));
+    set_height(&window, height);
     move_to_icon(&window, height);
+}
+
+fn set_height(window: &WebviewWindow, height: f64) {
+    let size = LogicalSize::new(WIDTH, height);
+    // GTK only sizes a window that may be resized, so there the limits keep it fixed.
+    if cfg!(target_os = "linux") {
+        let _ = window.set_min_size(None::<LogicalSize<f64>>);
+        let _ = window.set_max_size(None::<LogicalSize<f64>>);
+        let _ = window.set_size(size);
+        let _ = window.set_min_size(Some(size));
+        let _ = window.set_max_size(Some(size));
+    } else {
+        let _ = window.set_size(size);
+    }
 }
 
 #[tauri::command]
@@ -191,6 +223,8 @@ pub fn build(app: &mut App) -> tauri::Result<()> {
         .build(app)?;
 
     let window = app.get_webview_window(LABEL).expect("the panel");
+    #[cfg(target_os = "linux")]
+    window.set_resizable(true)?;
     let panel = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) if !pinned() => close(&panel),
@@ -245,6 +279,16 @@ mod tests {
         let screen = Area { x: 1440.0, y: -200.0, w: 1920.0, h: 1080.0 };
         let icon = Area { x: 1450.0, y: -200.0, w: 30.0, h: 24.0 };
         assert_eq!(place(icon, (372.0, 440.0), screen, 6.0), (1446.0, -170.0));
+    }
+
+    #[test]
+    fn in_the_corner_when_the_icon_is_nowhere() {
+        // a taskbar of 40 at the bottom
+        let free = Area { h: 860.0, ..SCREEN };
+        assert_eq!(corner(free, (372.0, 440.0), 6.0, true), (1062.0, 414.0));
+        // a bar of 32 at the top
+        let free = Area { y: 32.0, h: 868.0, ..SCREEN };
+        assert_eq!(corner(free, (372.0, 440.0), 6.0, false), (1062.0, 38.0));
     }
 
     #[test]

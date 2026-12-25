@@ -28,6 +28,6 @@ write('usage.json', { fiveHour: 42, sevenDay: 18, at: minutes(3) })
 write('gate.json', { version: '0.1.0', seenAt: minutes(5) })
 write(join('activity', 'sample.json'), [
   { at: minutes(50), project: 'website', family: 'sonnet', effort: 'high', verdict: 'block', text: 'Blocked: Sonnet may run at medium at most, this call asks for high.' },
-  { at: minutes(20), project: 'website', family: 'haiku', effort: 'medium', verdict: 'local', text: 'Blocked: Haiku is routed to Qwen4.' },
+  { at: minutes(20), project: 'website', family: 'haiku', effort: 'medium', verdict: 'local', text: 'Sent to Qwen4.' },
   { at: minutes(4), project: 'api', family: 'fable', effort: 'low', verdict: 'block', text: 'Blocked: Fable subagents are off.' },
 ])
