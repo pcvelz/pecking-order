@@ -30,6 +30,7 @@ export type Config = {
   localModels: Record<string, LocalModel>
   extraPhrases: { on: Record<string, string>; off: string[] }
   keepOnClaude?: string[] // agent types that are never sent to a local model
+  wrapperAgents?: string[] // agent types whose Haiku only starts another program
 }
 
 export type MessageKey =

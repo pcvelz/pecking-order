@@ -40,7 +40,8 @@
         "off": { "type": "array", "items": { "type": "string" } }
       }
     },
-    "keepOnClaude": { "type": "array", "items": { "type": "string" } }
+    "keepOnClaude": { "type": "array", "items": { "type": "string" } },
+    "wrapperAgents": { "type": "array", "items": { "type": "string" } }
   },
   "definitions": {
     "profile": {

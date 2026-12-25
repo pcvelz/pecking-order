@@ -48,7 +48,7 @@ const config = shape({
   localModels: value =>
     mapOf(localModel)(value) && !['claude', 'save', 'normal'].some(key => Object.hasOwn(value as object, key)),
   extraPhrases: shape({ on: mapOf(isString), off: listOf(isString) }),
-}, { keepOnClaude: listOf(isString) })
+}, { keepOnClaude: listOf(isString), wrapperAgents: listOf(isString) })
 
 /** null when the text is broken or does not follow shared/config.schema.json. */
 export function parseConfig(text: string): Config | null {

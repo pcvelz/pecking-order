@@ -261,6 +261,8 @@ Workflow agents, teammates and subagents that ask for their own worktree cannot 
 
 Some agent types should stay on Claude, for example one that drives a browser. List their names under `keepOnClaude` in the [settings file](#settings-file): they are never sent to a local model, and the Claude limits apply to them.
 
+Do you have an agent type that runs on Haiku only to start another program, for example to ask another provider? List it under `wrapperAgents`. It stays on Claude, may also start from a Haiku session, and an effort you type does not apply to it.
+
 ## Phrases
 
 Type one of these anywhere in a message. "qwen4" stands for the short name of one of your local models.

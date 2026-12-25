@@ -161,6 +161,35 @@ describe('keepOnClaude: agent types that stay on Claude', () => {
   })
 })
 
+describe('wrapperAgents: agent types that hand the work to another program', () => {
+  const c = config(c => {
+    c.wrapperAgents = ['other-provider']
+    c.profiles.normal.rows.haiku.local = 'qwen4'
+  })
+  const wrapper = { type: 'other-provider', caller: 'haiku' as const, effort: 'medium' as const }
+
+  test('stays on Claude, also from a Haiku session or subagent', () => {
+    expect(verdict(run(wrapper, {}, null, c))).toBe('allow')
+    expect(verdict(run({ ...wrapper, isMain: false }, {}, null, c))).toBe('allow')
+    expect(verdict(run(wrapper, {}, { target: 'qwen4', at: 5 }, c))).toBe('allow')
+    expect(verdict(run({ ...wrapper, type: 'another' }, {}, { target: 'claude', at: 5 }, c))).toBe('notLower')
+  })
+
+  test('a typed effort is meant for the other program', () => {
+    expect(verdict(run(wrapper, { effort: 'high' }, null, c))).toBe('allow')
+  })
+
+  test("Haiku's own limits still hold", () => {
+    expect(verdict(run({ ...wrapper, effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
+    expect(verdict(run({ ...wrapper, effort: 'high' }, { effort: 'high' }, null, c))).toBe('effortTooHigh')
+  })
+
+  test('on another model than Haiku it is an ordinary subagent', () => {
+    expect(verdict(run({ ...wrapper, caller: 'opus', family: 'opus', effort: 'low' }, {}, null, c))).toBe('notLower')
+    expect(verdict(run({ ...wrapper, caller: 'opus', family: 'sonnet' }, { effort: 'high' }, null, c))).toBe('typedEffort')
+  })
+})
+
 describe('rule 5: lower models only', () => {
   test('allows only a strictly lower family, and never Fable', () => {
     for (const caller of FAMILIES) {

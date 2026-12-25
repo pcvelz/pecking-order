@@ -71,8 +71,13 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   const named = typed.families.includes(family)
   const target = activeSwitch(sw, config)
 
+  // A wrapper's Haiku only starts another program, which does the work: it is no lower
+  // model, and a typed effort is meant for that program. Haiku's own limits hold.
+  const listed = (types: string[] | undefined) => call.type !== null && (types ?? []).includes(call.type)
+  const wrapper = family === 'haiku' && listed(config.wrapperAgents)
+
   // Agent types that stay on Claude skip the switch and the row.
-  const kept = call.type !== null && (config.keepOnClaude ?? []).includes(call.type)
+  const kept = wrapper || listed(config.keepOnClaude)
 
   // 3. The session switch.
   if (!kept && target !== null && target !== 'claude' && !named) return { verdict: 'local', via: 'switch', model: target }
@@ -84,7 +89,7 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   }
 
   // 5. Lower models only. Nothing is known to be lower than an unknown caller.
-  if (profile.onlyLowerModels && !named) {
+  if (profile.onlyLowerModels && !named && !wrapper) {
     if (call.caller === null) return block('gateFailed')
     if (rank(family) >= rank(call.caller)) {
       return block('notLower', { caller: FAMILY_LABEL[call.caller], family: FAMILY_LABEL[family] })
@@ -102,7 +107,7 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   if (call.via === 'spawn') return allow('model')
 
   // 7. A typed effort level, also above the row's maximum. "max" never counts.
-  const forced = typed.effort === 'max' ? null : typed.effort
+  const forced = typed.effort === 'max' || wrapper ? null : typed.effort
   if (call.effort === null) return allow('effortUnknown')
   if (forced !== null) {
     return call.effort === forced ? allow('typedEffort') : block('typedEffort', { max: forced, asked: call.effort })

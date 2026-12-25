@@ -31,11 +31,15 @@ describe('parseConfig', () => {
     expect(parseConfig(JSON.stringify(withModels()))).toEqual(withModels())
   })
 
-  test('keepOnClaude: absent is fine, a list of strings is fine', () => {
+  test('keepOnClaude and wrapperAgents: absent is fine, a list of strings is fine', () => {
     const c = withModels()
     expect(parseConfig(JSON.stringify(c))).toEqual(c)
-    const withKey = { ...c, keepOnClaude: ['a'] }
-    expect(parseConfig(JSON.stringify(withKey))).toEqual(withKey)
+    for (const extra of [{ keepOnClaude: ['a'] }, { wrapperAgents: ['b'] }, { keepOnClaude: [], wrapperAgents: ['b'] }]) {
+      const withKey = { ...c, ...extra }
+      expect(parseConfig(JSON.stringify(withKey))).toEqual(withKey)
+      // a click in the menu keeps them
+      expect(pickEffort(withKey, 'haiku', 'low')).toMatchObject(extra)
+    }
   })
 
   test('broken JSON gives null', () => {
@@ -64,6 +68,7 @@ describe('parseConfig', () => {
     expect(bad(c => (c.extraPhrases.off = [1]))).toBeNull()
     expect(bad(c => (c.keepOnClaude = 'a'))).toBeNull()
     expect(bad(c => (c.keepOnClaude = [1]))).toBeNull()
+    expect(bad(c => (c.wrapperAgents = 'a'))).toBeNull()
     expect(bad(c => (c.surprise = true))).toBeNull()
   })
 })
