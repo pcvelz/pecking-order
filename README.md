@@ -4,7 +4,7 @@
 
 ### Decides which Claude model may start which subagent, at what effort, and which subagents run on your own local model instead.
 
-A plugin that checks each subagent before it starts, and a settings window for macOS, Windows and Linux.
+A plugin that checks each subagent before it starts, and a small menu in the menu bar of macOS or the taskbar of Windows and Linux.
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Claude Code 2.1.339+](https://img.shields.io/badge/Claude%20Code-2.1.339%2B-D97757)
@@ -19,7 +19,7 @@ Pecking Order is for people who use Claude Code and want to decide what their su
 
 The limits apply as soon as you install it, before you set anything up: a subagent must use a lower model than its caller, forks are blocked, there are no Fable subagents, Opus subagents run at low effort at most, and Sonnet and Haiku at medium.
 
-A subagent call that names no model counts as the caller's own model, after the agent type's own setting. With "lower models only" on, it is then blocked and Claude has to name a lower one. A Haiku session can start no Claude subagents unless you type the model's name.
+A subagent call that names no model gets the model its agent type sets, or else counts as the caller's own model. With "lower models only" on, it is then blocked and Claude has to name a lower one. A Haiku session can start no Claude subagents unless you type the model's name.
 
 It catches an agent's ordinary mistakes; it is not a security boundary. It is not made by or affiliated with Anthropic.
 
@@ -33,7 +33,7 @@ It catches an agent's ordinary mistakes; it is not a security boundary. It is no
 | **Profiles** | Normal for every day, Save for when your usage runs low. See [Profiles](#profiles). |
 | **Local models** | Sends the subagents of a model you pick to a model on your own machine. See [Local models](#local-models). |
 | **Phrases** | Switches local models on and off from the prompt. See [Phrases](#phrases). |
-| **Activity** | The window lists recent blocks and local runs, with the reason. |
+| **Activity** | The menu lists recent blocks and local runs, with the reason. |
 
 A subagent routed to a local model never falls back to Claude. If the server is down or the model is missing, it is blocked. The address and login of your paid session are never changed.
 
@@ -49,9 +49,9 @@ The plugin does the checking. This page calls it the gate. Install it in Claude 
 /plugin install pecking-order@pecking-order
 ```
 
-The window is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases).
+The menu is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases). It puts one icon in the menu bar or taskbar. Click the icon to open the panel, and click anywhere else to close it. On Linux, click the icon and choose Open.
 
-The two share only files under `~/.claude/pecking-order/`, so neither needs the other to be running. A click in the window saves at once.
+The two share only files under `~/.claude/pecking-order/`, so neither needs the other to be running. A click in the panel saves at once.
 
 ### Uninstall
 
@@ -63,12 +63,12 @@ The two share only files under `~/.claude/pecking-order/`, so neither needs the 
 /plugin marketplace remove pecking-order
 ```
 
-Your settings in `~/.claude/pecking-order/` stay in place. Delete the folder if you want a clean slate. The window is removed like any other app.
+Your settings in `~/.claude/pecking-order/` stay in place. Delete the folder if you want a clean slate. The menu is removed like any other app: choose Quit in the panel first.
 
 ### Troubleshooting
 
 1. Read the block message. The first line says what happened, the rest what to do. See [Messages you may see](#messages-you-may-see).
-2. Look at the window. It shows whether the gate is installed and was seen recently, and Activity lists what was blocked and why.
+2. Open the menu. The bottom line shows whether the gate is active, and Lately shows what was blocked and why.
 3. A local model that answers but cannot use tools: check that llama.cpp runs with `--jinja`. Current builds have it on by default.
 4. Open an issue on [GitHub](https://github.com/pcvelz/pecking-order/issues) with the message you got.
 
@@ -83,33 +83,41 @@ A profile is one set of limits. There are two, and each keeps its own settings.
 
 The values are the highest effort allowed. "none" means no subagents on that model.
 
-Save is a switch next to Normal. It remembers, per model, which local model you picked last, and brings it back the next time. If none was picked yet, or the server no longer offers it, the window asks you to pick one before Save turns on. It never picks a different model by itself.
+Save is a switch next to Normal. It remembers, per model, which local model you picked last, and brings it back the next time. If none was picked yet, or the server no longer offers it, the menu asks you to pick one before Save turns on. It never picks a different model by itself.
 
 ## The table
 
-The window has one row per Claude model and one active box per row: the highest effort allowed, or a local model.
+The panel has one row per Claude model and one active box per row: the highest effort allowed, or a local model.
 
 ```
-+------------------------------------------------------------------------+
-|  [ Limits ]   Activity                                                 |
-|  Profile  (* Normal *)  ( Save )               5-hour 42%  week 18%    |
-|  [x] Subagents must be a lower model than the caller                   |
-|  [x] Block forks                                                       |
-|  Local AI provider  [ Splash       v ]   connected                     |
-|           ::::::::::::::: CLAUDE ::::::::::::::::   |   #### LOCAL ####|
-|           none    low  medium  high   xhigh   max   |    Qwen4  Qwen3.8|
-|  Fable     [X]    [ ]    [ ]    [ ]    [ ]    [ ]   |     [ ]     [ ]  |
-|  Opus      [ ]    [X]    [ ]    [ ]    [ ]    [ ]   |     [ ]     [ ]  |
-|  Sonnet    [ ]    [ ]    [X]    [ ]    [ ]    [ ]   |     [ ]     [ ]  |
-|  Haiku     [ ]    [ ]    [-]    [ ]    [ ]    [ ]   |     [X]     [ ]  |
-+------------------------------------------------------------------------+
++------------------------------------------------------+
+|  (* Normal *)  ( Save )          5-hour 42%  week 18% |
+|------------------------------------------------------|
+|          :::::::: CLAUDE :::::::::    ### LOCAL ###  |
+|          none low med high xhi max    Qwen4  Qwen3.8 |
+|  Fable   [X]  [ ] [ ] [ ]  [ ] [ ]     [ ]     [ ]   |
+|  Opus    [ ]  [X] [ ] [ ]  [ ] [ ]     [ ]     [ ]   |
+|  Sonnet  [ ]  [ ] [X] [ ]  [ ] [ ]     [ ]     [ ]   |
+|  Haiku   [ ]  [ ] [-] [ ]  [ ] [ ]     [X]     [ ]   |
+|------------------------------------------------------|
+|  Subagents must be a lower model than the caller (on)|
+|  Block forks                                     (on)|
+|------------------------------------------------------|
+|  Local AI provider       * connected    [ Splash v ] |
+|------------------------------------------------------|
+|  Lately                                     Show all |
+|  Fable subagents are off.                  4 min ago |
+|  Haiku sent to Qwen4.                     20 min ago |
+|------------------------------------------------------|
+|  * Gate active               Phrases   Reset   Quit  |
++------------------------------------------------------+
 ```
 
 Here Haiku subagents run on the local model Qwen4. The greyed-out box `[-]` is the Claude setting it remembers.
 
 A row set to a local model is outside the lower-model and effort limits: its subagents run locally whatever the caller or the effort, and typing an effort changes nothing there.
 
-The same texts as in the table below show in the window when you hover over a control.
+The same texts as in the table below show in the panel when you hover over a control.
 
 <!-- controls:start -->
 | Control | What it does |
@@ -151,7 +159,7 @@ Also good to know:
 
 ## Local models
 
-Pick your server under **Local AI provider**. The window reads the list of models from it, and each model gets a column and a short name you can edit.
+Pick your server under **Local AI provider**. The menu reads the list of models from it, and each model gets a column and a short name. Click the name to change it; "claude", "save" and "normal" are taken by the [phrases](#phrases).
 
 | Server | Notes |
 |--------|-------|
@@ -178,14 +186,14 @@ Without settings there is no local server, so nothing runs locally until you add
    llama-server -m /path/to/model.gguf --alias qwen --jinja
    ```
 
-2. Open the window and pick the server under **Local AI provider**.
-3. Check the server address next to it. Enter your own if the server listens somewhere else.
+2. Open the menu and pick the server under **Local AI provider**. It says "connected" when the server answers.
+3. Does it say "not responding"? Then check the server address that shows below it. Click "connected" to see the address at any other time.
 4. On the Haiku row, tick a box under Local.
 5. In a session that runs on a higher model than Haiku, ask: "Use a Haiku subagent to list the files in this folder."
 
-Claude's call is blocked with `Blocked: Haiku is routed to Qwen.`, where "Qwen" is your model's short name. Claude then runs the command from that message in the background; Claude Code may ask you to approve it. When the command ends, Claude has the answer. The window lists the run under Activity.
+Claude's call is blocked with `Blocked: Haiku is routed to Qwen.`, where "Qwen" is your model's short name. Claude then runs the command from that message in the background; Claude Code may ask you to approve it. When the command ends, Claude has the answer. The menu lists the run under Lately, as "Haiku sent to Qwen."
 
-#### Without the window
+#### Without the menu
 
 Save this as `~/.claude/pecking-order/config.json`. It is the default settings with one llama.cpp model on the Haiku row of the Normal profile.
 
@@ -244,7 +252,9 @@ A subagent sent to a local model is blocked, and the message gives Claude one co
 - It carries no Anthropic login.
 - The message also tells Claude how to follow up in the same local session.
 
-Workflow agents and teammates cannot run locally yet. When a local model applies to them they are blocked.
+Workflow agents, teammates and subagents that ask for their own worktree cannot run locally yet. When a local model applies to them they are blocked.
+
+Some agent types should stay on Claude, for example one that drives a browser. List their names under `keepOnClaude` in the [settings file](#settings-file): they are never sent to a local model, and the Claude limits apply to them.
 
 ## Phrases
 
@@ -258,7 +268,7 @@ Type one of these anywhere in a message. "qwen4" stands for the short name of on
 | `all agents on claude` | saved, every session | The same as clicking the remembered Claude box on all four rows. |
 | `all agents on save`, `all agents on normal` | saved, every session | Switches the profile. |
 
-The phrases also work over SSH, where the window cannot be seen.
+The phrases also work over SSH, where the menu cannot be seen.
 
 - "save" and "normal" work only with "all".
 - "all my agents", or any other wording than the three with "all", switches this session only.
@@ -285,11 +295,12 @@ The first line says what happened, the rest what to do. These are first lines, w
 | `Blocked: the user asked for effort high, this call uses low.` | Claude sends it again at high. |
 | `Blocked: forks are off.` | Claude uses a normal subagent. Type "fork" to allow one. |
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
+| `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |
 | `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. |
 
 ## Settings file
 
-The settings are one JSON file, `~/.claude/pecking-order/config.json`, or `pecking-order/config.json` under `CLAUDE_CONFIG_DIR` when that is set. The window writes it, and so does a phrase with "all". The gate reads it directly.
+The settings are one JSON file, `~/.claude/pecking-order/config.json`, or `pecking-order/config.json` under `CLAUDE_CONFIG_DIR` when that is set. The menu writes it, and so does a phrase with "all". The gate reads it directly.
 
 Without a file, the Normal limits apply with no local server. If the file is broken, the last good copy is used. If there is none, you get the defaults and a notice, once per session.
 
@@ -301,7 +312,7 @@ You can also edit it by hand. The fields are described in the [config reference]
 |-----|--------------|
 | **`agents on claude`** | Turns local models off for this session. The limits stay. |
 | **Provider "None"** | Turns local models off everywhere. The limits stay. |
-| **The two checkboxes** | Turns off "lower models only" or "block forks" for the profile in use. |
+| **The two switches** | Turn off "lower models only" or "block forks" for the profile in use. |
 | **`/plugin disable pecking-order@pecking-order`** | Turns the whole gate off. `/plugin enable` with the same name turns it back on. |
 
 ## Requirements
@@ -312,7 +323,7 @@ You can also edit it by hand. The fields are described in the [config reference]
 
 ## Credits
 
-The window's shell is based on [cc-switch](https://github.com/farion1231/cc-switch) (MIT). Details are in [THIRD_PARTY.md](THIRD_PARTY.md).
+Parts of the menu come from [cc-switch](https://github.com/farion1231/cc-switch) (MIT). Details are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
