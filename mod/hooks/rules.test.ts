@@ -168,9 +168,10 @@ describe('wrapperAgents: agent types that hand the work to another program', () 
   })
   const wrapper = { type: 'other-provider', caller: 'haiku' as const, effort: 'medium' as const }
 
-  test('stays on Claude, also from a Haiku session or subagent', () => {
+  test('stays on Claude, and starts from a Haiku session, not from a Haiku subagent', () => {
     expect(verdict(run(wrapper, {}, null, c))).toBe('allow')
-    expect(verdict(run({ ...wrapper, isMain: false }, {}, null, c))).toBe('allow')
+    expect(verdict(run({ ...wrapper, isMain: false }, {}, null, c))).toBe('notLower')
+    expect(verdict(run({ ...wrapper, isMain: false, caller: 'sonnet' }, {}, null, c))).toBe('allow')
     expect(verdict(run(wrapper, {}, { target: 'qwen4', at: 5 }, c))).toBe('allow')
     expect(verdict(run({ ...wrapper, type: 'another' }, {}, { target: 'claude', at: 5 }, c))).toBe('notLower')
   })

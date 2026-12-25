@@ -27,7 +27,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `extraPhrases.off`: your own whole phrases that work like `agents on claude`.
 - `keepOnClaude`: agent types that are never sent to a local model, for example agents that need a browser. Optional.
 - `wrapperAgents`: agent types that run on Haiku only to start another program, for example one that asks another provider.
-  They stay on Claude, also start from a Haiku session, and a typed effort does not apply to them. Haiku's own limits do. Optional.
+  They stay on Claude, also start from a Haiku session (not from a Haiku subagent), and a typed effort does not apply to them. Haiku's own limits do. Optional.
 
 ## Writing the file
 

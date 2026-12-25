@@ -71,8 +71,8 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   const named = typed.families.includes(family)
   const target = activeSwitch(sw, config)
 
-  // A wrapper's Haiku only starts another program, which does the work: it is no lower
-  // model, and a typed effort is meant for that program. Haiku's own limits hold.
+  // A wrapper's Haiku only starts another program, which does the work: a Haiku session
+  // may start it, and a typed effort is meant for that program. Haiku's own limits hold.
   const listed = (types: string[] | undefined) => call.type !== null && (types ?? []).includes(call.type)
   const wrapper = family === 'haiku' && listed(config.wrapperAgents)
 
@@ -89,7 +89,7 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   }
 
   // 5. Lower models only. Nothing is known to be lower than an unknown caller.
-  if (profile.onlyLowerModels && !named && !wrapper) {
+  if (profile.onlyLowerModels && !named && !(wrapper && call.isMain)) {
     if (call.caller === null) return block('gateFailed')
     if (rank(family) >= rank(call.caller)) {
       return block('notLower', { caller: FAMILY_LABEL[call.caller], family: FAMILY_LABEL[family] })
