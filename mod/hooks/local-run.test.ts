@@ -16,7 +16,7 @@ type World = {
   tools?: string[]
   listed?: string[] | 'refused'
   listedContext?: number
-  rules?: Rule[]
+  rules?: Rule[] | null // null: Claude Code does not hand them out
 }
 
 // A fake `$`: env, server, session, rules and tools answer from `world`, writes are recorded.
@@ -43,7 +43,7 @@ function fake(world: World = {}) {
     state: {
       get: async (ref: { plugin: string; key: string }) => {
         if (ref.plugin !== 'engine' || ref.key !== 'rules') throw new Error('unexpected state read')
-        return { value: world.rules && { rules: world.rules, directories: [] }, version: 1 }
+        return { value: world.rules === null ? undefined : { rules: world.rules ?? [], directories: [] }, version: 1 }
       },
     },
     tool: { list: async () => (world.tools ?? ['Bash', 'Read']).map((name) => ({ name })) },
@@ -217,12 +217,19 @@ describe("the session's own limits", () => {
     })
   })
 
-  test('no such rules, or rules the session does not hand out: no permissions entry', async () => {
-    for (const rules of [undefined, [], [rule('allow', 'Bash', 'session'), rule('deny', 'Edit', 'user')]]) {
+  test('no such rules: no permissions entry', async () => {
+    for (const rules of [[], [rule('allow', 'Bash', 'session'), rule('deny', 'Edit', 'user')]]) {
       const f = fake({ rules })
       await command(f)
       expect(Object.keys(settings(f))).toEqual(['env'])
     }
+  })
+
+  test('rules that cannot be read: no local run, since one of them could be a "no"', async () => {
+    const f = fake({ rules: null })
+    await expect(prepareLocal(f.$, input())).rejects.toThrow('rules')
+    // a command of the person's own takes no rules along
+    expect((await prepareLocal(fake({ rules: null }).$, input({ config: config({ runCommand: 'run {task}' }) }))).kind).toBe('command')
   })
 })
 

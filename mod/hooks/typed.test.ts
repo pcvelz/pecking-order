@@ -96,6 +96,19 @@ describe('families and fork', () => {
     expect(readTyped('please fork this').fork).toBe(true)
     expect(readTyped('a Forked agent').fork).toBe(true)
   })
+
+  test('a word that is refused allows nothing', () => {
+    expect(readTyped("don't fork that").fork).toBe(false)
+    expect(readTyped('never use Opus here').families).toEqual([])
+    expect(readTyped('do this without a fork, and not on fable').fork).toBe(false)
+    expect(readTyped('do this without a fork, and not on fable').families).toEqual([])
+  })
+
+  test('the refusal holds for its own clause only', () => {
+    expect(readTyped('not sonnet, use opus').families).toEqual(['opus'])
+    expect(readTyped("don't use opus for the tests. Opus may do the review").families).toEqual(['opus'])
+    expect(readTyped('can you fork this?').fork).toBe(true)
+  })
 })
 
 describe('cleanTyped', () => {

@@ -85,10 +85,15 @@ function typedEffort(text: string): Effort | null {
   return forced.length === 1 && !unclear ? forced[0]! : null
 }
 
+// A word that allows something, unless it is refused: "don't fork that". A question counts,
+// since "can you fork this?" asks for it.
+const allowed = (text: string, words: string) =>
+  [...text.matchAll(new RegExp(word(words), 'giu'))].some(match => !negated(text, match.index))
+
 export function readTyped(text: string): Typed {
   return {
-    fork: word('fork|forked').test(text),
-    families: FAMILIES.filter(family => word(family).test(text)),
+    fork: allowed(text, 'fork|forked'),
+    families: FAMILIES.filter(family => allowed(text, family)),
     effort: typedEffort(text),
   }
 }

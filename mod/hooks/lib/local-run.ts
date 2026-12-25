@@ -25,10 +25,12 @@ const SESSION_SOURCES = ['cli', 'command', 'session', 'flag']
 type Rule = { behavior: string; rule: string; source: string }
 
 // The deny and ask rules of this session only, for the local session's settings.
-// Allow rules are never copied.
+// Allow rules are never copied. Claude Code hands out no rules at all when there are
+// too many: no local run then, since it could miss a "no" of this session.
 async function sessionLimits($: any): Promise<{ deny?: string[]; ask?: string[] } | null> {
   const state = await $.state.get({ plugin: 'engine', key: 'rules' })
-  const rules: Rule[] = state.value?.rules ?? []
+  if (state.value === undefined) throw new Error('the rules of this session cannot be read')
+  const rules: Rule[] = state.value.rules
   const of = (behavior: string) => [
     ...new Set(rules.filter((r) => r.behavior === behavior && SESSION_SOURCES.includes(r.source)).map((r) => r.rule)),
   ]

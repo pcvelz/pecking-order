@@ -61,8 +61,12 @@ test('local model keys that are session switch words are rejected', () => {
 })
 
 // The texts are a contract of their own: changing one means changing it here too.
-const RUN = "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:"
-const FOLLOW_UP = 'To follow up, run it again with --resume {resume} instead of --session-id {resume}.'
+const RUN =
+  'Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. ' +
+  "Its output is the subagent's answer:"
+const FOLLOW_UP =
+  'To follow up, or to go on after it was stopped, run it again with --resume {resume} instead of --session-id {resume}. ' +
+  'If that finds no conversation, run it again unchanged.'
 const PICK = 'pick another box for {family} in Pecking Order.'
 const MESSAGES = {
   localRoute: ['Blocked: {family} is routed to {model}.', RUN, '{command}', FOLLOW_UP],

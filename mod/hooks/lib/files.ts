@@ -58,10 +58,9 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
 type Plan = (base: Config) => { config: Config | null; notice: string }
 
 // Whether what is in the file now already holds our change.
-function holds(text: string | null, ours: Config, plan: Plan): boolean {
+function holds(text: string | null, plan: Plan): boolean {
   const now = text === null ? null : parseConfig(text)
   if (now === null) return false
-  if ((now.allAgentsAt ?? 0) > (ours.allAgentsAt ?? 0)) return true // a later phrase wins
   const again = plan(now).config
   return again !== null && JSON.stringify(again) === JSON.stringify(now)
 }
@@ -72,19 +71,23 @@ export async function changeConfig($: EngineInterface, plan: Plan): Promise<stri
   const path = `${await dataDir($)}/config.json`
   const tmp = `${path}.${await $.session.id()}.tmp`
   let renamed = false
+  let phraseAt: number | null = null
   for (let attempt = 0; attempt <= 3; attempt++) {
     const before = await readIfThere($, path)
     const base = before === null ? DEFAULT_CONFIG : parseConfig(before)
     if (base === null) return notice('unreadable')
+    if (attempt === 0) phraseAt = base.allAgentsAt
     const planned = plan(base)
     if (planned.config === null) return planned.notice
+    // A phrase of another session came in between and was typed later: that one wins.
+    if (base.allAgentsAt !== phraseAt && (base.allAgentsAt ?? 0) > (planned.config.allAgentsAt ?? 0)) return notice('later')
     const text = `${JSON.stringify(planned.config, null, 2)}\n`
     await $.fs.write(tmp, text)
     if ((await readIfThere($, path)) !== before) continue
     await $.fs.rename(tmp, path)
     renamed = true
     const after = await readIfThere($, path)
-    if (after === text || holds(after, planned.config, plan)) return planned.notice
+    if (after === text || holds(after, plan)) return planned.notice
   }
   return notice(renamed ? 'overwritten' : 'changing')
 }

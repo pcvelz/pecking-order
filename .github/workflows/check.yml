@@ -1,6 +1,6 @@
 name: check
 
-# The quick checks, on every push. The gate's own tests need Claude Code and run by hand: claude plugin test mod
+# The quick checks and the gate's own tests, on every push. The menu is built by build.yml.
 on:
   workflow_dispatch:
   push:
@@ -25,3 +25,6 @@ jobs:
       - run: npm test
       - run: npm run scrub
       - run: npm run readme:check
+      # needs no login
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: claude plugin test mod

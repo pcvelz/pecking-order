@@ -1,7 +1,7 @@
 // Wiring only: the decisions are in lib/.
 import type { Register } from 'claude-code'
 import { FAMILY_LABEL } from './generated/contracts'
-import { note, noteGate, noteUsage } from './lib/activity'
+import { dropOldActivity, note, noteGate, noteUsage } from './lib/activity'
 import { judge, showStatus, typedMessage } from './lib/gate'
 import { prepareLocal } from './lib/local-run'
 import { localDeny, notice, render, titleOf } from './lib/messages'
@@ -20,6 +20,7 @@ export const register: Register = on => {
     const result = await next(e)
     await noteGate($)
     await showStatus($)
+    await dropOldActivity($)
     return result
   })
 
@@ -67,8 +68,8 @@ export const register: Register = on => {
     })
 
     if (decision.verdict === 'allow') {
-      if (decision.rule === 'effortUnknown') {
-        await note($, { family, effort, verdict: 'allow', text: 'Allowed: the effort is not known.' })
+      if (decision.rule === 'effortUnknown' || decision.rule === 'proactiveFork') {
+        await note($, { family, effort, verdict: 'allow', text: notice(decision.rule) })
       }
       const id = e.tool_use_id ?? ''
       if (id) passed.set(id, { asFork: e.subagent_type === 'fork', check })
@@ -136,6 +137,9 @@ export const register: Register = on => {
             : render('workflowLocal', { family: FAMILY_LABEL[family], model: titleOf(config, decision.model) })
         await note($, { family, effort: null, verdict: 'block', text: firstLine(deny) })
         return { deny }
+      }
+      if (decision.rule === 'proactiveFork') {
+        await note($, { family, effort: null, verdict: 'allow', text: notice(decision.rule) })
       }
       check = judged.check
     }

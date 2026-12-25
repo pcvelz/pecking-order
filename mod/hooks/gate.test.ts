@@ -40,6 +40,10 @@ type World = {
   inside?: (e: any) => Promise<unknown>
   // ids the local server lists; without it, the server does not respond.
   serves?: string[]
+  // Folders that are there but cannot be listed.
+  locked?: string[]
+  // When a file was last written; the others just now.
+  written?: Record<string, number>
 }
 
 // Everything beneath the mod: files in memory, and records of what was shown.
@@ -95,10 +99,13 @@ function world(on: any, w: World = {}) {
     return { value: undefined }
   })
   on('fs.list', (_: unknown, e: { path: string }) => {
+    if (w.locked?.includes(e.path)) throw new Error(`EACCES ${e.path}`)
     const below = [...files.keys()].filter(f => f.startsWith(`${e.path}/`)).map(f => f.slice(e.path.length + 1).split('/'))
     const entries = new Map(below.map(parts => [parts[0]!, parts.length > 1 ? 'dir' : 'file']))
-    return { value: [...entries].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: 0, isLink: false })) }
+    const mtime = (name: string) => w.written?.[`${e.path}/${name}`] ?? NOW
+    return { value: [...entries].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: mtime(name), isLink: false })) }
   })
+  on('fs.remove', (_: unknown, e: { path: string }) => ({ value: files.delete(e.path) }))
   on('agent.offer', () => ({ isOffered: true }))
   on('http.fetch', () => {
     if (w.serves) return { value: { status: 200, text: JSON.stringify({ data: w.serves.map((id) => ({ id })) }) } }
@@ -832,6 +839,33 @@ describe('only the person, one writer at a time', () => {
     expect(w.toasts).toEqual(['Saved for every session: all subagents go to Qwen4.'])
   })
 
+  // Another session's phrase, typed after ours, is in the file before we are done.
+  const later = JSON.stringify(config(c => {
+    c.allAgentsAt = NOW + 5
+    c.profiles.normal.rows.opus.local = 'qwen4'
+  }))
+  for (const [name, at] of [['before', 'onWrite'], ['after', 'onRename']] as const) {
+    test(`two phrases at once: the later one wins and ours says so (it lands ${name} our rename)`, async ($, on) => {
+      let interrupted = false
+      const w = world(on, {
+        [at]: (path: string, files: Map<string, string>) => {
+          if (!path.includes('config.json') || interrupted) return
+          interrupted = true
+          files.set(CONFIG, later)
+        },
+      })
+      await type($, 'all agents on claude')
+      expect(w.files.get(CONFIG)).toBe(later)
+      expect(w.toasts).toEqual(['A later "all agents on ..." came from another session. Yours changed nothing.'])
+    })
+  }
+
+  test('a time in the future, from a clock that was wrong, does not lock the phrases', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(config(c => (c.allAgentsAt = NOW + 9_000_000))) } })
+    await type($, 'all agents on qwen4')
+    expect(w.saved().allAgentsAt).toBe(NOW)
+  })
+
   test('a writer that keeps overwriting us: given up after 3 more tries, and said', async ($, on) => {
     let renames = 0
     const w = world(on, {
@@ -863,6 +897,20 @@ describe('only the person, one writer at a time', () => {
     await type($, 'all agents on qwen4')
     expect(w.files.get(CONFIG)).toBe('{ broken')
     expect(w.toasts).toEqual(['config.json cannot be read. Nothing changed.'])
+  })
+})
+
+describe('agent folders', () => {
+  test('one that cannot be listed blocks nothing, and the others still count', async ($, on) => {
+    const agents = `${CWD}/.claude/agents`
+    const w = world(on, {
+      files: withConfig({ [`${agents}/locked/x.md`]: 'x', [`${agents}/loud.md`]: agentFile('loud', 'effort: high') }),
+      locked: [`${agents}/locked`],
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { subagent_type: 'quiet' })).deny).toBeUndefined()
+    expect((await agent($, { subagent_type: 'loud', effort: undefined })).deny).toMatch('this call asks for high')
+    expect(w.ran).toHaveLength(1)
   })
 })
 
@@ -903,6 +951,30 @@ describe('records', () => {
     const w = world(on)
     await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
     expect(JSON.parse(w.files.get(`${DIR}/gate.json`)!)).toEqual({ version: '0.1.0', seenAt: NOW })
+  })
+
+  test('activity of sessions silent for more than 30 days goes at session start', async ($, on) => {
+    const [old, young] = [`${DIR}/activity/old.json`, `${DIR}/activity/young.json`]
+    const day = 86_400_000
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(config()), [old]: '[]', [young]: '[]' },
+      written: { [old]: NOW - 31 * day, [young]: NOW - 29 * day, [CONFIG]: NOW - 400 * day },
+    })
+    await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
+    expect([old, young, CONFIG].map(path => w.files.has(path))).toEqual([false, true, true])
+  })
+
+  test('a fork let through by its name is noted; a typed one is not', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { subagent_type: 'fork', model: undefined, name: 'proactive-watch' })).deny).toBeUndefined()
+    const line = { verdict: 'allow', family: 'sonnet', text: 'Allowed: a fork, because its name starts with proactive-.' }
+    expect(w.activity()).toMatchObject([line])
+    expect((await spawn($, { fork: true, subagentType: 'fork', model: undefined, name: 'proactive-watch' })).deny).toBeUndefined()
+    expect(w.activity()).toMatchObject([line, line])
+    await type($, 'fork this')
+    await agent($, { subagent_type: 'fork', model: undefined, name: 'proactive-watch' })
+    expect(w.activity()).toHaveLength(2)
   })
 
   test('usage.json from session.measure', async ($, on) => {

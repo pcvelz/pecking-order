@@ -35,7 +35,8 @@ file beside it and renames that into place. A reader that finds broken JSON uses
 ## Folders of local runs
 
 Each local run gets a folder in `runs/`, beside the config file, with its task and settings. When the menu starts, it
-deletes the ones nothing was written to for 14 days, also when such a run is still waiting.
+deletes the ones nothing was written to for 14 days, also when such a run is still waiting. `activity/` holds what
+each session was refused or sent to a local model; the gate deletes a session's file after 30 days without a new line.
 
 ## Messages and help texts
 

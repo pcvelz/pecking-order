@@ -19,9 +19,12 @@ export const NOTICES = {
   unreadable: 'config.json cannot be read. Nothing changed.',
   changing: 'config.json kept changing while it was being saved. Nothing changed.',
   overwritten: 'config.json kept changing while it was being saved. Check the setting in Pecking Order.',
+  later: 'A later "all agents on ..." came from another session. Yours changed nothing.',
   defaults: 'Pecking Order cannot read config.json. The default limits apply.',
   failed: 'Pecking Order could not handle this message.',
   unchecked: 'Allowed: this subagent was not checked at its start.',
+  effortUnknown: 'Allowed: the effort is not known.',
+  proactiveFork: 'Allowed: a fork, because its name starts with proactive-.',
 }
 
 const fill = (line: string, vars: Record<string, string>) =>

@@ -61,8 +61,9 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
 
   // 2. Forks.
   if (call.type === 'fork') {
-    const proactive = call.isMain && (call.name ?? '').startsWith('proactive-')
-    return !profile.blockForks || typed.fork || proactive ? allow('fork') : block('fork')
+    if (!profile.blockForks || typed.fork) return allow('fork')
+    // The caller picks this name itself, so the menu lists every fork that passes by it.
+    return call.isMain && (call.name ?? '').startsWith('proactive-') ? allow('proactiveFork') : block('fork')
   }
 
   // A family that cannot be told is the caller's; with both unknown, the strictest row.

@@ -23,19 +23,17 @@ function parse(text: string): Parsed {
   }
 }
 
-// Every .md file under dir, subfolders included, as Claude Code reads them.
+// Every .md file under dir, subfolders included, as Claude Code reads them. A folder that
+// cannot be listed counts as empty: one of them must not block every subagent, and the
+// check at a subagent's first request still sees the model it really gets.
 async function agentFiles($: EngineInterface, dir: string, folders: string[]): Promise<AgentFile[]> {
   const found: AgentFile[] = []
-  for (const entry of await $.fs.list(dir)) {
+  for (const entry of await $.fs.list(dir).catch(() => [])) {
     const path = `${dir}/${entry.name}`
     if (entry.name.endsWith('.md') && entry.kind !== 'dir') {
       found.push({ path, folders, stem: entry.name.slice(0, -3) })
     } else if (entry.kind !== 'file' && folders.length < 5) {
-      try {
-        found.push(...(await agentFiles($, path, [...folders, entry.name])))
-      } catch (error) {
-        if (entry.kind === 'dir') throw error // a link to something else is no folder
-      }
+      found.push(...(await agentFiles($, path, [...folders, entry.name])))
     }
   }
   return found

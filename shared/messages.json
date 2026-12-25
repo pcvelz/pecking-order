@@ -1,15 +1,15 @@
 {
   "localRoute": [
     "Blocked: {family} is routed to {model}.",
-    "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
+    "Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
     "{command}",
-    "To follow up, run it again with --resume {resume} instead of --session-id {resume}."
+    "To follow up, or to go on after it was stopped, run it again with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
   ],
   "sessionSwitch": [
     "Blocked: this session sends all subagents to {model}.",
-    "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
+    "Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
     "{command}",
-    "To follow up, run it again with --resume {resume} instead of --session-id {resume}."
+    "To follow up, or to go on after it was stopped, run it again with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
   ],
   "serverDown": [
     "Blocked: {family} is routed to {model}, but the {server} server at {url} is not responding.",

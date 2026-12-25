@@ -64,7 +64,7 @@ export async function judge(
   const family: Family = call.family ?? call.caller ?? 'fable'
   // What the second judgement needs; a fork that passed skips the rules there too.
   const check: Check =
-    decision.verdict !== 'allow' || decision.rule === 'fork' || decision.rule === 'localSession'
+    decision.verdict !== 'allow' || ['fork', 'proactiveFork', 'localSession'].includes(decision.rule)
       ? null
       : { call, typed: record?.typed ?? NOTHING_TYPED, sw: record?.sw ?? null, rule: decision.rule }
   return { config, cwd, decision, family, effort: call.effort, check }

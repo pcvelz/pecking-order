@@ -18,9 +18,9 @@ describe('localDeny, every outcome of the local run', () => {
     expect(localDeny(row, command, config, 'haiku')).toBe(
       [
         'Blocked: Haiku is routed to Qwen4.',
-        "Run this with the Bash tool in the background, unchanged. Its output is the subagent's answer:",
+        "Run this with the Bash tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
         '"/bin/claude" -p "a $1 {model}"',
-        'To follow up, run it again with --resume u-1 instead of --session-id u-1.',
+        'To follow up, or to go on after it was stopped, run it again with --resume u-1 instead of --session-id u-1. If that finds no conversation, run it again unchanged.',
       ].join('\n'),
     )
   })
@@ -30,7 +30,7 @@ describe('localDeny, every outcome of the local run', () => {
     expect(localDeny({ via: 'switch', model: 'qwen4' }, own, config, 'opus')).toBe(
       [
         'Blocked: this session sends all subagents to Qwen4.',
-        "Run this with the PowerShell tool in the background, unchanged. Its output is the subagent's answer:",
+        "Run this with the PowerShell tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
         'run it',
       ].join('\n'),
     )

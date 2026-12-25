@@ -148,12 +148,14 @@ What you type changes the limits for that one prompt:
 - **An effort**, such as "opus high" or "effort: high", fixes the level: the subagent must run at exactly that level, so a lower or a higher call is blocked. The level may be above the row's limit. "max" never counts, and naming more than one level fixes nothing.
 - **"fork" or "forked"** allows a fork.
 
+"don't", "not", "never" or "without" earlier in the same part of the sentence cancels it: "don't use opus" allows nothing.
+
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
 
 Also good to know:
 
 - A session that itself runs on a local model is not limited.
-- The main session may start forks whose name begins with `proactive-`.
+- The main session may start forks whose name begins with `proactive-`. Claude picks that name itself, so the menu lists each one under Lately.
 - A fork that is allowed skips the other rules.
 - Workflow agents and teammates are checked on their model only, not on effort.
 
@@ -168,6 +170,8 @@ Pick your server under **Local AI provider**. The menu reads the list of models 
 | **None** | Hides the local boxes. Your choices are kept. |
 
 Without settings there is no local server, so nothing runs locally until you add one.
+
+If your server holds one model at a time, use the same local model on every row. With two models, a subagent on the one waits until the server is done with the other, and that can take hours.
 
 ### Your first local run
 
@@ -250,7 +254,8 @@ A subagent sent to a local model is blocked, and the message gives Claude one co
 - Nobody can answer a permission prompt there. Whatever would need approval is refused, and the local agent is asked to list what was refused. With strict permission settings a local run is close to read-only.
 - It starts without your MCP servers.
 - It carries no Anthropic login.
-- The message also tells Claude how to follow up in the same local session.
+- It may take two hours, the longest Claude Code normally lets a background command run. To allow more, set `BASH_MAX_TIMEOUT_MS` in Claude Code's settings.
+- The message also tells Claude how to follow up in the same local session, or go on after the run was stopped.
 
 Workflow agents, teammates and subagents that ask for their own worktree cannot run locally yet. When a local model applies to them they are blocked.
 
@@ -296,7 +301,7 @@ The first line says what happened, the rest what to do. These are first lines, w
 | `Blocked: forks are off.` | Claude uses a normal subagent. Type "fork" to allow one. |
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
 | `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |
-| `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. |
+| `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. Until it is solved you can [switch the gate off](#switch-it-off). |
 
 ## Settings file
 

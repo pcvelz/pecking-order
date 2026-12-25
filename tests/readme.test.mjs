@@ -56,9 +56,12 @@ test('every quoted block message is a real one', () => {
 })
 
 // The "What to do" column was written against these lines: reconsider it when one changes.
+const RUN =
+  'Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. ' +
+  "Its output is the subagent's answer:"
 const SECOND_LINES = {
-  localRoute: "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
-  sessionSwitch: "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
+  localRoute: RUN,
+  sessionSwitch: RUN,
   serverDown: 'Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead.',
   modelMissing: 'Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead.',
   notLower: 'Use a lower model, or do the work yourself.',

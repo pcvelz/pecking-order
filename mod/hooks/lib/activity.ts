@@ -34,6 +34,23 @@ export function note($: EngineInterface, entry: Omit<Entry, 'at' | 'project'>): 
   return queue
 }
 
+const KEPT_MS = 30 * 86_400_000
+
+// The records of sessions that noted nothing for 30 days. Cleaning up never gets in the way.
+export async function dropOldActivity($: EngineInterface): Promise<void> {
+  try {
+    const dir = `${await dataDir($)}/activity`
+    if (!(await $.fs.exists(dir))) return
+    const now = await $.clock.now()
+    for (const entry of await $.fs.list(dir)) {
+      if (entry.kind !== 'file' || !entry.name.endsWith('.json') || now - entry.mtimeMs <= KEPT_MS) continue
+      await $.fs.remove(`${dir}/${entry.name}`)
+    }
+  } catch {
+    $.ui.log('old activity records could not be removed')
+  }
+}
+
 export async function noteGate($: EngineInterface): Promise<void> {
   const manifest = JSON.parse(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)) as { version: string }
   const record = { version: manifest.version, seenAt: await $.clock.now() }
