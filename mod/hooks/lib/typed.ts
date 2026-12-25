@@ -2,6 +2,7 @@ import { MESSAGES } from '../generated/contracts'
 import { FAMILIES } from './config'
 import { NOTICES } from './messages'
 import type { Typed } from './rules'
+import { asked, negated } from './sentence'
 import type { Effort } from './types'
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -44,33 +45,40 @@ const LIST = `${LEVEL}(?:\\s*(?:,|/|or|and)\\s*${LEVEL})*`
 const NOUN = '(?:effort|thinking|reasoning)'
 const FAMILY = `(?:${FAMILIES.join('|')})`
 const SEP = '[\\s:=]+'
-// What may follow "opus high": the end, punctuation, or a word that keeps the effort sense.
+// What may follow: the end, punctuation, or a word that keeps the effort sense.
 const FOLLOWS =
   '(?=[ \\t]*(?:$|\\n)|[ \\t]*[^\\p{L}\\p{N}\\s_-]|\\s+-\\s' +
-  `|\\s+(?:effort|thinking|reasoning|subagents?|agents?|please|for|and|to)${AFTER})`
+  `|\\s+(?:effort|thinking|reasoning|subagents?|agents?|please|for)${AFTER})`
 
 // A level counts in its effort sense only.
-const EFFORT_SENSE = [
+const SENSES = [
   `${NOUN}${SEP}(?:at${SEP})?${LIST}`,
   `${LIST}${SEP}${NOUN}`,
-  `${FAMILY}\\s+(?:(?:at|on)\\s+)?${LIST}${FOLLOWS}`,
-].map(pattern => new RegExp(`${BEFORE}(?:${pattern})${AFTER}`, 'giu'))
+  `${FAMILY}\\s+(?:(?:at|on)\\s+)?${LIST}`,
+]
+const pattern = (source: string) => new RegExp(`${BEFORE}(?:${source})`, 'giu')
+const NAMED = SENSES.map(sense => pattern(`${sense}${AFTER}`)) // wherever it stands
+const FORCING = SENSES.map(sense => pattern(`${sense}${AFTER}${FOLLOWS}`))
 const WHOLE_PROMPT = new RegExp(`^\\s*(${LEVEL})\\s*[.!]*\\s*$`, 'i')
-const QUESTION = /\?["'”’)\]]*\s*$/
 
-// "xhigh" is no English word, so it counts on its own, except in a question.
-const bareXhigh = (text: string) =>
-  text.split(/(?<=[.!?])\s+|\n+/).some(sentence => !QUESTION.test(sentence) && word('xhigh').test(sentence))
+const levelsIn = (found: string[]) => {
+  const words = found.join(' ').toLowerCase().split(/[^a-z]+/)
+  return LEVELS.filter(level => words.includes(level))
+}
+
+// Matches that are not negated in their clause.
+const meant = (text: string, patterns: RegExp[]) =>
+  patterns.flatMap(p => [...text.matchAll(p)].filter(match => !negated(text, match.index)).map(match => match[0]))
 
 function typedEffort(text: string): Effort | null {
-  const found = [
-    ...EFFORT_SENSE.flatMap(pattern => text.match(pattern) ?? []),
-    WHOLE_PROMPT.exec(text)?.[1] ?? '',
-    bareXhigh(text) ? 'xhigh' : '',
-  ]
-  const words = found.join(' ').toLowerCase().split(/[^a-z]+/)
-  const levels = LEVELS.filter(level => words.includes(level))
-  return levels.length === 1 ? levels[0]! : null
+  // "xhigh" is no English word, so it counts on its own, except in a question.
+  const xhigh = [...text.matchAll(pattern(`xhigh${AFTER}`))].some(
+    match => !negated(text, match.index) && !asked(text, match.index),
+  )
+  const forced = levelsIn([...meant(text, FORCING), WHOLE_PROMPT.exec(text)?.[1] ?? '', xhigh ? 'xhigh' : ''])
+  // A second level named anywhere makes it unclear which one is meant.
+  const unclear = levelsIn(meant(text, NAMED)).some(level => !forced.includes(level))
+  return forced.length === 1 && !unclear ? forced[0]! : null
 }
 
 export function readTyped(text: string): Typed {

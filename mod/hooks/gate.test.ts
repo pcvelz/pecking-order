@@ -9,6 +9,7 @@ const CWD = '/work/my project'
 const SID = 'sid-12345678'
 const NOW = 100_000_000_000
 const person = { kind: 'composer' } as const
+const UNREADABLE = '<listed but cannot be read>' // a dangling link, say
 
 const config = (change: (c: Config) => void = () => {}): Config => {
   const c = structuredClone(DEFAULT_CONFIG)
@@ -69,7 +70,7 @@ function world(on: any, w: World = {}) {
   on('fs.read', (_: unknown, e: { path: string }) => {
     if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"0.1.0"}' }
     const text = files.get(e.path)
-    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    if (text === undefined || text === UNREADABLE) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
   on('fs.write', (_: unknown, e: { path: string; text: string }) => {
@@ -527,6 +528,18 @@ describe('which definition counts', () => {
       expect((await agent($, { ...noModel, subagent_type })).deny, subagent_type).toMatch('not Opus')
     }
     expect((await agent($, { ...noModel, subagent_type: 'kit:shown' })).deny).toMatch('not Sonnet')
+  })
+
+  test('a file that cannot be read is skipped', async ($, on) => {
+    world(on, {
+      files: withConfig({
+        '/work/.claude/agents/a-dangling.md': UNREADABLE,
+        '/work/.claude/agents/b.md': agentFile('real', 'model: haiku\neffort: low'),
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'real' })).deny).toBeUndefined()
+    expect((await agent($, { subagent_type: 'custom' })).deny).toBeUndefined()
   })
 
   test('CLAUDE_CODE_SUBAGENT_MODEL is what every subagent gets', async ($, on) => {

@@ -45,7 +45,13 @@ async function agentFiles($: EngineInterface, dir: string, folders: string[]): P
 async function inFolder($: EngineInterface, dir: string, type: string, ofPlugin: boolean): Promise<Definition | null> {
   if (!(await $.fs.exists(dir))) return null
   for (const file of await agentFiles($, dir, [])) {
-    const parsed = parse(await $.fs.read(file.path))
+    let text: string
+    try {
+      text = await $.fs.read(file.path)
+    } catch {
+      continue // unreadable or a dangling link: not a definition
+    }
+    const parsed = parse(text)
     // A plugin's agent goes by its name or else its file name, behind its subfolders.
     // Any other needs a name and a description.
     const loadedAs = ofPlugin

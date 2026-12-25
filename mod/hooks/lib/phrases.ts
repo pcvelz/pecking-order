@@ -1,6 +1,7 @@
 import { FAMILY_LABEL } from '../generated/contracts'
 import { applyAll, type AllTarget } from './config'
 import { notice } from './messages'
+import { asked, instructed, negated, quoted } from './sentence'
 import type { Config, LocalModel } from './types'
 
 export type Phrase =
@@ -15,36 +16,20 @@ const START = '(?<![\\p{L}\\p{N}_-])'
 const END = '(?![\\p{L}\\p{N}_-])'
 // "all agents on", "all subagents on", "all the agents on"; anything else is this session.
 const PREFIX = new RegExp(`${START}(all\\s+(?:the\\s+)?)?(?:sub[- ]?)?agents\\s+on(?=\\s)`, 'giu')
-const NEGATION = new RegExp(`${START}(?:don['’]?t|not|never)${END}`, 'iu')
-const CLAUSE_END = /[.!?](?=\s|$)|[\n,;:]|(?<![\p{L}\p{N}_-])but(?![\p{L}\p{N}_-])/giu
-const SENTENCE_END = /([.!?])["'”’)\]*`]*(?=\s|$)|\n/g
 // The words that may follow the name.
-const FOLLOWERS = new Set(
-  'please now again instead for and then from until only so because while this today'.split(' '),
-)
+const FOLLOWERS =
+  /^(?:please|now|again|instead|only|and|then|because|while|until|for now|for this|for the rest|from now on|from here|this session|this time)(?![\p{L}\p{N}])/iu
+// Longer talk is not told that it did not switch.
+const SHORT_MESSAGE = 12
 
 const squash = (text: string) => text.toLowerCase().replace(/[\s._-]+/g, '')
-
-// A negation counts earlier in the same clause.
-function negated(text: string, at: number): boolean {
-  const before = text.slice(0, at)
-  let start = 0
-  for (const end of before.matchAll(CLAUSE_END)) start = end.index + end[0].length
-  return NEGATION.test(before.slice(start))
-}
-
-function asked(text: string, at: number): boolean {
-  for (const end of text.matchAll(SENTENCE_END)) if (end.index >= at) return end[1] === '?'
-  return false
-}
 
 const lineFrom = (text: string): string[] => (/^[^\n]*/.exec(text)?.[0] ?? '').split(/\s+/).filter(Boolean)
 const punctuated = (token: string) => /[^\p{L}\p{N}]$/u.test(token)
 
 // What comes after the name: the end, punctuation, or one of the followers.
-function endsWell(next: string | undefined): boolean {
-  if (next === undefined || /^[^\p{L}\p{N}]/u.test(next)) return true
-  return FOLLOWERS.has(next.replace(/[^\p{L}\p{N}]+$/u, '').toLowerCase())
+function endsWell(after: string[]): boolean {
+  return after.length === 0 || /^[^\p{L}\p{N}]/u.test(after[0]!) || FOLLOWERS.test(after.join(' '))
 }
 
 // Up to three words after "agents on", on the same line and in the same clause.
@@ -93,18 +78,21 @@ function named(tokens: string[], all: boolean, models: Record<string, LocalModel
         ? { ambiguous: found.matches.map(([, model]) => model.title) }
         : { scope, target: { model: found.matches[0]![0] } }
   }
-  return punctuated(tokens[used - 1]!) || endsWell(tokens[used]) ? phrase : { unclear: true }
+  return punctuated(tokens[used - 1]!) || endsWell(tokens.slice(used)) ? phrase : { unclear: true }
 }
 
-// The last phrase that means something wins.
+// A phrase counts only when its clause is an instruction. The last one that counts wins.
 export function parsePhrase(text: string, models: Record<string, LocalModel>, extra: Config['extraPhrases']): Phrase {
   const found: Found[] = []
   const add = (at: number, phrase: Phrase) => {
-    if (phrase !== null && !negated(text, at) && !asked(text, at)) found.push({ at, phrase })
+    if (phrase !== null && !negated(text, at) && !asked(text, at) && !quoted(text, at)) found.push({ at, phrase })
   }
 
   for (const match of text.matchAll(PREFIX)) {
-    add(match.index, named(lineFrom(text.slice(match.index + match[0].length)), match[1] !== undefined, models))
+    const phrase = named(lineFrom(text.slice(match.index + match[0].length)), match[1] !== undefined, models)
+    // "all" and "all the" belong to what stands before "agents on".
+    const said = instructed(text, match.index + (match[1]?.length ?? 0))
+    add(match.index, phrase === null || said ? phrase : { unclear: true })
   }
 
   const own: [string, AllTarget][] = [
@@ -118,14 +106,16 @@ export function parsePhrase(text: string, models: Record<string, LocalModel>, ex
     if (words[0] === '') continue
     for (const match of text.matchAll(new RegExp(`${START}${words.join('\\s+')}${END}`, 'giu'))) {
       const rest = text.slice(match.index + match[0].length)
-      const ends = /^[^\s\p{L}\p{N}]/u.test(rest) || endsWell(lineFrom(rest)[0])
-      add(match.index, ends ? { scope: 'session', target } : { unclear: true })
+      const ends = /^[^\s\p{L}\p{N}]/u.test(rest) || endsWell(lineFrom(rest))
+      const said = ends && instructed(text, match.index, true)
+      add(match.index, said ? { scope: 'session', target } : { unclear: true })
     }
   }
 
   found.sort((a, b) => a.at - b.at)
   const meant = found.filter(({ phrase }) => !('unclear' in phrase))
-  return (meant.length > 0 ? meant : found).pop()?.phrase ?? null
+  if (meant.length > 0) return meant.pop()!.phrase
+  return text.trim().split(/\s+/).length <= SHORT_MESSAGE ? (found.pop()?.phrase ?? null) : null
 }
 
 // What an "all agents on" phrase does. `offered` is null when the server does not respond.
