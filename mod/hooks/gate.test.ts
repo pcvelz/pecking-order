@@ -32,7 +32,8 @@ type World = {
   onRename?: (to: string, files: Map<string, string>) => void
   cwd?: () => string
   started?: (agentId: string) => void
-  // Spawns the engine never answers: next() inside the mod hangs.
+  // Spawns the engine holds back until the test calls releaseHang:
+  // next() inside the mod hangs.
   hang?: (agentId: string) => boolean
   storeFails?: () => boolean
   // What the engine does beneath an Agent call; its answer is the call's result.
@@ -108,11 +109,12 @@ function world(on: any, w: World = {}) {
     return { result: w.inside ? await w.inside(e) : 'ran' }
   })
   let agents = 0
+  let releaseHang: (() => void) | undefined
   on('agent.spawn', (_: unknown, e: { prompt: string; resume?: { agentId: string } }) => {
     ran.push(e.prompt)
     const agentId = e.resume?.agentId ?? `a${++agents}`
     w.started?.(agentId)
-    if (w.hang?.(agentId)) return new Promise(() => {})
+    if (w.hang?.(agentId)) return new Promise(resolve => (releaseHang = () => resolve({ model: 'm', agentId })))
     return { model: 'm', agentId }
   })
   on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
@@ -125,7 +127,7 @@ function world(on: any, w: World = {}) {
   on('session.measure', (_: unknown, e: { changed: string[] }) => ({ changed: e.changed }))
   const saved = () => JSON.parse(files.get(CONFIG)!) as Config
   const activity = () => JSON.parse(files.get(`${DIR}/activity/${SID}.json`) ?? '[]')
-  return { files, store, toasts, statuses, ran, requests, saved, activity, clock }
+  return { files, store, toasts, statuses, ran, requests, saved, activity, clock, releaseHang: () => releaseHang?.() }
 }
 
 const agentFile = (name: string, fields: string) => `---\nname: ${name}\ndescription: d\n${fields}\n---\nx`
@@ -492,7 +494,7 @@ describe('the second judgement, on what really runs', () => {
       },
     })
     await step($, 'claude-sonnet-5-6')
-    void spawn($) // never settles; its entry must be cleared when a wait runs out
+    const hanging = spawn($) // the engine does not answer it until the test does
     const a = (await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).agentId
     const waiting = request($, a, 'claude-haiku-5-5')
     await w.clock.advance(2000) // the wait runs out; the stale entry is cleared
@@ -501,6 +503,9 @@ describe('the second judgement, on what really runs', () => {
     const fast = request($, b, 'claude-haiku-5-5')
     await expect(Promise.race([fast, new Promise(r => setTimeout(() => r('still waiting'), 100))])).resolves.toBe('')
     expect(w.requests).toEqual([a, b])
+    // A test must not outlive the file: settle the spawn it left hanging.
+    w.releaseHang()
+    await hanging
   })
 
   test('an error in the second judgement stops it', async ($, on) => {
