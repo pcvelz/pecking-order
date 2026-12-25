@@ -13,7 +13,7 @@ export type Profile = { onlyLowerModels: boolean; blockForks: boolean; rows: Rec
 export type LocalModel = {
   id: string
   title: string
-  context: number
+  context: number // in tokens, 0 when unknown
   loadsOnDemand: boolean
   nicknames: string[]
   runCommand: string | null
@@ -64,7 +64,7 @@ export type HelpKey =
 
 export type LocalInput = {
   config: Config
-  model: string
+  model: string // a key of config.localModels
   prompt: string
   agentType: string | null
   mode: string
@@ -72,6 +72,7 @@ export type LocalInput = {
 }
 
 export type LocalResult =
-  | { kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
+  // resume is '' when the model has a runCommand: the gate then leaves out the follow-up line.
+  |{ kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
   | { kind: 'down' }
   | { kind: 'missing' }

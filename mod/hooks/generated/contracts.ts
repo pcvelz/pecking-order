@@ -1,5 +1,5 @@
 // Written by scripts/sync-contracts.mjs from shared/. Do not edit; run `npm run sync`.
-import type { Config, HelpKey, MessageKey } from '../lib/types'
+import type { Config, Family, HelpKey, MessageKey } from '../lib/types'
 
 export const DEFAULT_CONFIG: Config = {
   "version": 1,
@@ -124,11 +124,11 @@ export const MESSAGES: Record<MessageKey, string[]> = {
 export const HELP: Record<HelpKey, string> = {
   "profile": "Which set of subagent limits is in use. Normal is the everyday set and Save is the thriftier one. Each keeps its own settings.",
   "save": "Saves usage: Sonnet and Haiku subagents run on your local model. If none was picked yet, or it is gone, you are asked to pick one first.",
-  "onlyLowerModels": "A subagent must use a lower model than its caller (Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
+  "onlyLowerModels": "A subagent must use a lower model than its caller (lowest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
   "blockForks": "Blocks forks, which are subagents that copy the whole conversation. Typing \"fork\" in your message allows one.",
   "provider": "The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes.",
   "serverUrl": "The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude.",
-  "claudeBox": "The highest effort subagents of this model may use. A call that asks for more is blocked and told to send it again with less.",
+  "claudeBox": "The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed that effort level yourself.",
   "claudeBoxGrey": "Remembered but not in use: subagents of this model now run locally. Click the box to switch back to Claude.",
   "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most.",
   "localBox": "Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only.",
@@ -138,4 +138,16 @@ export const HELP: Record<HelpKey, string> = {
   "gateStatus": "Whether the gate, the part inside Claude Code that enforces these settings, is installed and was seen recently.",
   "reset": "Puts the limits of the profile in use back to their defaults. Your list of local models is kept.",
   "phrases": "Type \"agents on <model>\" or \"agents on claude\" to switch this session. Put \"all\" in front to change the saved settings for every session."
+}
+
+export const FAMILY_LABEL: Record<Family, string> = {
+  "haiku": "Haiku",
+  "sonnet": "Sonnet",
+  "opus": "Opus",
+  "fable": "Fable"
+}
+
+export const SERVER_LABEL: Record<'splash' | 'llamacpp', string> = {
+  "splash": "Splash",
+  "llamacpp": "llama.cpp"
 }

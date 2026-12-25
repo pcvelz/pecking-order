@@ -1,11 +1,11 @@
 {
   "profile": "Which set of subagent limits is in use. Normal is the everyday set and Save is the thriftier one. Each keeps its own settings.",
   "save": "Saves usage: Sonnet and Haiku subagents run on your local model. If none was picked yet, or it is gone, you are asked to pick one first.",
-  "onlyLowerModels": "A subagent must use a lower model than its caller (Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
+  "onlyLowerModels": "A subagent must use a lower model than its caller (lowest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
   "blockForks": "Blocks forks, which are subagents that copy the whole conversation. Typing \"fork\" in your message allows one.",
   "provider": "The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes.",
   "serverUrl": "The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude.",
-  "claudeBox": "The highest effort subagents of this model may use. A call that asks for more is blocked and told to send it again with less.",
+  "claudeBox": "The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed that effort level yourself.",
   "claudeBoxGrey": "Remembered but not in use: subagents of this model now run locally. Click the box to switch back to Claude.",
   "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most.",
   "localBox": "Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only.",

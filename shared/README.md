@@ -19,7 +19,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `localModels.<key>`: one entry per local model; the key is what `local` and `lastLocal` hold. A model cannot be called claude, save or normal.
 - `localModels.<key>.id`: the model name sent to the server.
 - `localModels.<key>.title`: the short name shown to you.
-- `localModels.<key>.context`: context size of the model in tokens.
+- `localModels.<key>.context`: context size of the model in tokens, or 0 when unknown.
 - `localModels.<key>.loadsOnDemand`: the server can load the model although it does not list it; skips the "not offered" check.
 - `localModels.<key>.nicknames`: extra names the session switch accepts for this model.
 - `localModels.<key>.runCommand`: replaces the built-in command, with `{task}` and `{model}` filled in; null for the built-in one.
@@ -34,16 +34,20 @@ file beside it and renames that into place. A reader that finds broken JSON uses
 ## Messages and help texts
 
 `messages.json` holds the block messages (one string per line), `help.json` the hover texts. After a change to
-either, or to `default-config.json`, run `npm run sync`.
+either, or to `default-config.json` or `labels.json`, run `npm run sync`.
 
 Placeholders in messages:
 
-- `{family}`: the model the call is for.
+- `{family}`: the model the call is for: Haiku, Sonnet, Opus or Fable.
 - `{model}`: the title of the local model.
-- `{server}`, `{url}`: the kind and address of the local server.
-- `{caller}`: the model of the caller.
-- `{asked}`: the effort the call has.
-- `{max}`: the effort the call may use (`effortTooHigh`) or must use (`typedEffort`).
+- `{server}`: Splash or llama.cpp.
+- `{url}`: the address of the local server.
+- `{caller}`: the model of the caller: Haiku, Sonnet, Opus or Fable.
+- `{asked}`: the effort the call has, in lower case.
+- `{max}`: the effort the call may use (`effortTooHigh`) or must use (`typedEffort`), in lower case.
 - `{command}`: the command to run.
-- `{resume}`: the session id of the local run.
+- `{resume}`: the session id of the local run. Empty when the model has a `runCommand`; the follow-up line is then left out.
 - `{tool}`: `Bash`, or `PowerShell` on Windows without Git Bash.
+
+The display names for `{family}`, `{caller}` and `{server}` are in `labels.json`, generated as `FAMILY_LABEL` and
+`SERVER_LABEL`.

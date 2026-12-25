@@ -1,0 +1,12 @@
+{
+  "family": {
+    "haiku": "Haiku",
+    "sonnet": "Sonnet",
+    "opus": "Opus",
+    "fable": "Fable"
+  },
+  "server": {
+    "splash": "Splash",
+    "llamacpp": "llama.cpp"
+  }
+}

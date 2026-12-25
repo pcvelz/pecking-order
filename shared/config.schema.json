@@ -28,6 +28,7 @@
     },
     "localModels": {
       "type": "object",
+      "propertyNames": { "not": { "enum": ["claude", "save", "normal"] } },
       "additionalProperties": { "$ref": "#/definitions/localModel" }
     },
     "extraPhrases": {
@@ -78,7 +79,7 @@
       "properties": {
         "id": { "type": "string" },
         "title": { "type": "string" },
-        "context": { "type": "integer", "minimum": 0 },
+        "context": { "type": "integer", "minimum": 0, "description": "Tokens, 0 when unknown." },
         "loadsOnDemand": { "type": "boolean" },
         "nicknames": { "type": "array", "items": { "type": "string" } },
         "runCommand": { "type": ["string", "null"] }
