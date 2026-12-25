@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Pecking Order config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "profile", "profiles", "allAgentsAt", "server", "localModels", "extraPhrases"],
+  "properties": {
+    "version": { "const": 1 },
+    "profile": { "type": "string", "enum": ["normal", "save"] },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["normal", "save"],
+      "properties": {
+        "normal": { "$ref": "#/definitions/profile" },
+        "save": { "$ref": "#/definitions/profile" }
+      }
+    },
+    "allAgentsAt": { "type": ["number", "null"] },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "url"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["none", "splash", "llamacpp"] },
+        "url": { "type": "string" }
+      }
+    },
+    "localModels": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/localModel" }
+    },
+    "extraPhrases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "off"],
+      "properties": {
+        "on": { "type": "object", "additionalProperties": { "type": "string" } },
+        "off": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  },
+  "definitions": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onlyLowerModels", "blockForks", "rows"],
+      "properties": {
+        "onlyLowerModels": { "type": "boolean" },
+        "blockForks": { "type": "boolean" },
+        "rows": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["haiku", "sonnet", "opus", "fable"],
+          "properties": {
+            "haiku": { "$ref": "#/definitions/row" },
+            "sonnet": { "$ref": "#/definitions/row" },
+            "opus": { "$ref": "#/definitions/row" },
+            "fable": { "$ref": "#/definitions/row" }
+          }
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["effort", "local", "lastLocal"],
+      "properties": {
+        "effort": { "type": "string", "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
+        "local": { "type": ["string", "null"] },
+        "lastLocal": { "type": ["string", "null"] }
+      }
+    },
+    "localModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "context", "loadsOnDemand", "nicknames", "runCommand"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "context": { "type": "integer", "minimum": 0 },
+        "loadsOnDemand": { "type": "boolean" },
+        "nicknames": { "type": "array", "items": { "type": "string" } },
+        "runCommand": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

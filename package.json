@@ -1,0 +1,16 @@
+{
+  "name": "pecking-order",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "scrub": "node scripts/scrub-check.mjs",
+    "sync": "node scripts/sync-contracts.mjs",
+    "readme:check": "node scripts/readme-help.mjs --check"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
+  }
+}

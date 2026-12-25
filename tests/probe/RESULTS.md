@@ -73,9 +73,9 @@ a server, in Git Bash and in PowerShell, with a user folder with and without a
 space, and with the program itself under a folder with a space and a non-English
 letter? The line starts with the quoted full path of the program (see probe 1).
 
-**Command** (`.github/workflows/probe-windows.yml`, against
-`tests/probe/stub.mjs`), with forward slashes in every path and no Anthropic
-login:
+**Command** (`.github/workflows/probe-windows.yml` at commit `3885b4b`, removed
+since, against `tests/probe/stub.mjs`), with forward slashes in every path and
+no Anthropic login:
 
 ```
 Git Bash:    "<full path>" -p "Read <task.md> and do what it says." <rest>
@@ -147,11 +147,11 @@ CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 claude -p "<one workflow agent, one agent
 
 The named agent did **not** become a teammate there (`isTeammate` absent, result
 `async_launched`). The teammate was therefore tested in an interactive session in
-tmux. A session launcher of ours started it; this is the line it was given, and
-`ch1` stands for `claude --model "claude-haiku-5-5[1m]" --effort low`:
+tmux. A launcher script started it; this is the line, with the command written
+out:
 
 ```
-ch1 --plugin-dir <dir>/mod --setting-sources local --teammate-mode in-process
+claude --model "claude-haiku-5-5[1m]" --effort low --plugin-dir <dir>/mod --setting-sources local --teammate-mode in-process
   --settings <dir>/tm.json
 ```
 

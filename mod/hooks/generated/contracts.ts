@@ -1,0 +1,141 @@
+// Written by scripts/sync-contracts.mjs from shared/. Do not edit; run `npm run sync`.
+import type { Config, HelpKey, MessageKey } from '../lib/types'
+
+export const DEFAULT_CONFIG: Config = {
+  "version": 1,
+  "profile": "normal",
+  "profiles": {
+    "normal": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": {
+          "effort": "none",
+          "local": null,
+          "lastLocal": null
+        },
+        "opus": {
+          "effort": "low",
+          "local": null,
+          "lastLocal": null
+        },
+        "sonnet": {
+          "effort": "medium",
+          "local": null,
+          "lastLocal": null
+        },
+        "haiku": {
+          "effort": "medium",
+          "local": null,
+          "lastLocal": null
+        }
+      }
+    },
+    "save": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": {
+          "effort": "none",
+          "local": null,
+          "lastLocal": null
+        },
+        "opus": {
+          "effort": "low",
+          "local": null,
+          "lastLocal": null
+        },
+        "sonnet": {
+          "effort": "medium",
+          "local": null,
+          "lastLocal": null
+        },
+        "haiku": {
+          "effort": "medium",
+          "local": null,
+          "lastLocal": null
+        }
+      }
+    }
+  },
+  "allAgentsAt": null,
+  "server": {
+    "kind": "none",
+    "url": ""
+  },
+  "localModels": {},
+  "extraPhrases": {
+    "on": {},
+    "off": []
+  }
+}
+
+export const MESSAGES: Record<MessageKey, string[]> = {
+  "localRoute": [
+    "Blocked: {family} is routed to {model}.",
+    "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
+    "{command}",
+    "To follow up, run it again with --resume {resume} instead of --session-id {resume}."
+  ],
+  "sessionSwitch": [
+    "Blocked: this session sends all subagents to {model}.",
+    "Run this with the {tool} tool in the background, unchanged. Its output is the subagent's answer:",
+    "{command}",
+    "To follow up, run it again with --resume {resume} instead of --session-id {resume}."
+  ],
+  "serverDown": [
+    "Blocked: {family} is routed to {model}, but the {server} server at {url} is not responding.",
+    "Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead."
+  ],
+  "modelMissing": [
+    "Blocked: {family} is routed to {model}. {server} is running but does not offer that model.",
+    "Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead."
+  ],
+  "notLower": [
+    "Blocked: a {caller} session may only start a lower model, not {family}.",
+    "Use a lower model, or do the work yourself."
+  ],
+  "effortNone": [
+    "Blocked: {family} subagents are off.",
+    "Use another model. Only the user can allow it, by typing \"{family}\"."
+  ],
+  "effortTooHigh": [
+    "Blocked: {family} may run at {max} at most, this call asks for {asked}.",
+    "Send it again with effort {max} or lower."
+  ],
+  "typedEffort": [
+    "Blocked: the user asked for effort {max}, this call uses {asked}.",
+    "Send it again with effort {max}."
+  ],
+  "fork": [
+    "Blocked: forks are off.",
+    "Use a normal subagent. Only the user can allow it, by typing \"fork\"."
+  ],
+  "workflowLocal": [
+    "Blocked: {family} is routed to {model}, and Workflow agents cannot run locally yet.",
+    "Use the Agent tool instead. Only the user can lift this, by typing \"agents on claude\"."
+  ],
+  "gateFailed": [
+    "Blocked: Pecking Order could not check this call.",
+    "Try once more. If it keeps failing, tell the user."
+  ]
+}
+
+export const HELP: Record<HelpKey, string> = {
+  "profile": "Which set of subagent limits is in use. Normal is the everyday set and Save is the thriftier one. Each keeps its own settings.",
+  "save": "Saves usage: Sonnet and Haiku subagents run on your local model. If none was picked yet, or it is gone, you are asked to pick one first.",
+  "onlyLowerModels": "A subagent must use a lower model than its caller (Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
+  "blockForks": "Blocks forks, which are subagents that copy the whole conversation. Typing \"fork\" in your message allows one.",
+  "provider": "The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes.",
+  "serverUrl": "The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude.",
+  "claudeBox": "The highest effort subagents of this model may use. A call that asks for more is blocked and told to send it again with less.",
+  "claudeBoxGrey": "Remembered but not in use: subagents of this model now run locally. Click the box to switch back to Claude.",
+  "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most.",
+  "localBox": "Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only.",
+  "localMissing": "The server does not offer this model now. Subagents sent to it are blocked, never passed to Claude. llama.cpp also needs --jinja.",
+  "usage": "Your 5-hour and weekly usage as Claude Code last reported it, with the age of the figures. It is only information and changes no rule.",
+  "activity": "Recent blocked calls and local runs, newest first: the time, the project, what was asked and why.",
+  "gateStatus": "Whether the gate, the part inside Claude Code that enforces these settings, is installed and was seen recently.",
+  "reset": "Puts the limits of the profile in use back to their defaults. Your list of local models is kept.",
+  "phrases": "Type \"agents on <model>\" or \"agents on claude\" to switch this session. Put \"all\" in front to change the saved settings for every session."
+}
