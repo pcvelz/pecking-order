@@ -1,0 +1,164 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { DEFAULT_CONFIG } from './generated/contracts'
+import { isOffered, mergeListing, remember, shortName } from './lib/models'
+import type { Config, LocalModel } from './lib/types'
+
+const FILE = 'Kvark-Sparkle-2.1-35B-A3B-IQ4_XS'
+const ROOT = `local/${FILE}`
+
+// A recorded Splash answer to GET /v1/models, private aliases replaced.
+const splashEntry = (id: string, root?: string) => ({
+  id,
+  object: 'model',
+  owned_by: 'splash',
+  max_model_len: 524288,
+  context_length: 524288,
+  ...(root ? { root } : {}),
+})
+const SPLASH = {
+  object: 'list',
+  data: [
+    splashEntry(ROOT),
+    splashEntry(FILE, ROOT),
+    splashEntry('alias-a', ROOT),
+    splashEntry('alias-b', ROOT),
+    splashEntry('alias-c', ROOT),
+    splashEntry('alias-d', ROOT),
+    splashEntry('Qwen4-35B-A3B-UD-IQ4_XS', ROOT),
+  ],
+}
+
+// llama.cpp, one model: the id is a file path or an --alias.
+const SINGLE = {
+  object: 'list',
+  data: [
+    {
+      id: '../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf',
+      aliases: [],
+      object: 'model',
+      owned_by: 'llamacpp',
+      meta: { n_ctx: 8192, n_ctx_train: 131072 },
+    },
+  ],
+}
+
+const routed = (id: string, status: object) => ({ id, aliases: [], object: 'model', owned_by: 'llamacpp', status })
+const ROUTER = {
+  data: [
+    routed('ggml-org/gemma-3-4b-it-GGUF:Q4_K_M', { value: 'loaded', args: ['llama-server', '-ctx', '4096'] }),
+    routed('ggml-org/Qwen3-8B-GGUF:Q4_K_M', { value: 'unloaded' }),
+  ],
+}
+
+const model = (id: string): LocalModel => ({
+  id,
+  title: 'T',
+  context: 0,
+  loadsOnDemand: false,
+  nicknames: [],
+  runCommand: null,
+})
+
+describe('mergeListing', () => {
+  test('names sharing a root are one model with seven names', () => {
+    const offered = mergeListing('splash', SPLASH)
+    expect(offered).toHaveLength(1)
+    expect(offered[0]!.id).toBe(FILE)
+    expect(offered[0]!.names).toHaveLength(7)
+    expect(offered[0]!.context).toBe(524288)
+  })
+
+  test('llama.cpp single model: the file name is the id, the path stays a name', () => {
+    const [only] = mergeListing('llamacpp', SINGLE)
+    expect(only!.id).toBe('Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf')
+    expect(only!.names).toContain('../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf')
+    expect(only!.context).toBe(8192)
+  })
+
+  test('llama.cpp single model: an alias is kept, a model still loading has no context', () => {
+    const [only] = mergeListing('llamacpp', { data: [{ id: 'gpt-4o-mini', meta: null }] })
+    expect(only).toEqual({ id: 'gpt-4o-mini', names: ['gpt-4o-mini'], context: null })
+  })
+
+  test('llama.cpp router: a listed but unloaded model counts, its id stays whole', () => {
+    expect(mergeListing('llamacpp', ROUTER).map((m) => m.id)).toEqual([
+      'ggml-org/gemma-3-4b-it-GGUF:Q4_K_M',
+      'ggml-org/Qwen3-8B-GGUF:Q4_K_M',
+    ])
+  })
+
+  test('llama.cpp router: sleeping and loading count; failed, downloading and incomplete do not', () => {
+    const offered = mergeListing('llamacpp', {
+      data: [
+        routed('sleeping', { value: 'sleeping' }),
+        routed('loading', { value: 'loading' }),
+        routed('failed', { value: 'unloaded', failed: true, exit_code: 1 }),
+        routed('downloading', { value: 'downloading' }),
+        routed('incomplete', { value: 'incomplete' }),
+      ],
+    })
+    expect(offered.map((m) => m.id)).toEqual(['sleeping', 'loading'])
+  })
+
+  test('a body without a list, or odd entries, give nothing', () => {
+    expect(mergeListing('splash', null)).toEqual([])
+    expect(mergeListing('splash', { error: 'x' })).toEqual([])
+    expect(mergeListing('splash', { data: [null, 3, {}, { id: '' }] })).toEqual([])
+  })
+})
+
+describe('isOffered', () => {
+  test('the id equals the id or any name', () => {
+    const offered = mergeListing('splash', SPLASH)
+    expect(isOffered(model(FILE), offered)).toBe(true)
+    expect(isOffered(model('alias-c'), offered)).toBe(true)
+    expect(isOffered(model(ROOT), offered)).toBe(true)
+    expect(isOffered(model('Kvark'), offered)).toBe(false)
+  })
+})
+
+describe('shortName', () => {
+  test('keeps the first word plus version', () => {
+    expect(shortName('Qwen3.8-Flash-Next-UD-IQ4_XS', [])).toBe('Qwen3.8')
+    expect(shortName(FILE, [])).toBe('Kvark2.1')
+    expect(shortName('gemma-3-4b-it', [])).toBe('gemma3')
+    expect(shortName('ggml-org/gemma-3-4b-it-GGUF:Q4_K_M', [])).toBe('gemma3')
+    expect(shortName('/srv/models/mistral.gguf', [])).toBe('mistral')
+  })
+
+  test('adds a number when taken, however it is written', () => {
+    expect(shortName('Qwen3.8-Flash', ['qwen3.8'])).toBe('Qwen3.8-2')
+    expect(shortName('Qwen3.8-Flash', ['Qwen 38', 'qwen3.8-2'])).toBe('Qwen3.8-3')
+  })
+
+  test('never returns claude, save or normal', () => {
+    for (const id of ['claude', 'Save', 'normal', 'claude-save-normal', 'save.gguf', '']) {
+      expect(['claude', 'save', 'normal', '']).not.toContain(shortName(id, []).toLowerCase())
+    }
+    expect(shortName('claude-qwen4-35b', [])).toBe('qwen4')
+  })
+})
+
+describe('remember', () => {
+  const config: Config = { ...DEFAULT_CONFIG, localModels: { mine: { ...model('alias-a'), title: 'Mine' } } }
+
+  test('a model known by one of its names is not added again', () => {
+    expect(remember(config, mergeListing('splash', SPLASH))).toEqual(config)
+  })
+
+  test('adds new models and never removes one', () => {
+    const next = remember(config, mergeListing('llamacpp', ROUTER))
+    expect(Object.keys(next.localModels)).toEqual(['mine', 'gemma3', 'qwen3'])
+    expect(next.localModels.gemma3).toEqual({
+      id: 'ggml-org/gemma-3-4b-it-GGUF:Q4_K_M',
+      title: 'gemma3',
+      context: 0,
+      loadsOnDemand: false,
+      nicknames: [],
+      runCommand: null,
+    })
+    expect(Object.keys(config.localModels)).toEqual(['mine'])
+    expect(remember(next, [])).toEqual(next)
+  })
+})
