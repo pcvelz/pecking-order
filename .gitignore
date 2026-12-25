@@ -1,0 +1,11 @@
+# Tracked here even when a personal global gitignore hides them.
+!.claude-plugin/
+!package-lock.json
+
+node_modules/
+dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+.worktrees/
+.superpowers/
+.DS_Store
