@@ -29,6 +29,7 @@ export type Config = {
   server: Server
   localModels: Record<string, LocalModel>
   extraPhrases: { on: Record<string, string>; off: string[] }
+  keepOnClaude?: string[] // agent types that are never sent to a local model
 }
 
 export type MessageKey =
@@ -42,6 +43,7 @@ export type MessageKey =
   | 'typedEffort'
   | 'fork'
   | 'workflowLocal'
+  | 'localNoWorktree'
   | 'gateFailed'
 
 export type HelpKey =

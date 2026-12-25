@@ -93,6 +93,10 @@ const MESSAGES = {
     'Blocked: {family} is routed to {model}, and Workflow agents cannot run locally yet.',
     'Use the Agent tool instead. Only the user can lift this, by typing "agents on claude".',
   ],
+  localNoWorktree: [
+    'Blocked: {family} is routed to {model}, and a local run cannot get its own worktree yet.',
+    'Send it again without isolation, or do the work yourself.',
+  ],
   gateFailed: ['Blocked: Pecking Order could not check this call.', 'Try once more. If it keeps failing, tell the user.'],
 }
 
@@ -107,6 +111,7 @@ const PLACEHOLDERS = {
   typedEffort: ['asked', 'max'],
   fork: [],
   workflowLocal: ['family', 'model'],
+  localNoWorktree: ['family', 'model'],
   gateFailed: [],
 }
 
