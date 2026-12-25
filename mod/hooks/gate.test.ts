@@ -1,0 +1,845 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+import { DEFAULT_CONFIG } from './generated/contracts'
+import { render } from './lib/messages'
+import type { Config } from './lib/types'
+
+const DIR = '/home/u/.claude/pecking-order'
+const CONFIG = `${DIR}/config.json`
+const CWD = '/work/my project'
+const SID = 'sid-12345678'
+const NOW = 100_000_000_000
+const person = { kind: 'composer' } as const
+const UNREADABLE = '<listed but cannot be read>' // a dangling link, say
+
+const config = (change: (c: Config) => void = () => {}): Config => {
+  const c = structuredClone(DEFAULT_CONFIG)
+  c.server = { kind: 'splash', url: 'http://127.0.0.1:18170' }
+  c.localModels = {
+    qwen4: { id: 'q4', title: 'Qwen4', context: 0, loadsOnDemand: false, nicknames: [], runCommand: null },
+  }
+  change(c)
+  return c
+}
+const haikuLocal = config(c => (c.profiles.normal.rows.haiku.local = 'qwen4'))
+
+type World = {
+  files?: Record<string, string>
+  env?: Record<string, string>
+  store?: Record<string, unknown>
+  model?: string
+  plugins?: Record<string, boolean>
+  onWrite?: (path: string, files: Map<string, string>) => void
+  onRename?: (to: string, files: Map<string, string>) => void
+  cwd?: () => string
+  started?: (agentId: string) => void
+  storeFails?: () => boolean
+  // What the engine does beneath an Agent call; its answer is the call's result.
+  inside?: (e: any) => Promise<unknown>
+}
+
+// Everything beneath the mod: files in memory, and records of what was shown.
+function world(on: any, w: World = {}) {
+  const files = new Map(Object.entries(w.files ?? { [CONFIG]: JSON.stringify(config()) }))
+  const toasts: string[] = []
+  const statuses: (string | undefined)[] = []
+  const ran: string[] = []
+  const store = new Map(Object.entries(w.store ?? {}))
+  on('store.get', (_: unknown, e: { key: string }) => {
+    if (w.storeFails?.()) throw new Error('store down')
+    return { value: store.get(e.key) }
+  })
+  on('store.set', (_: unknown, e: { key: string; value: unknown }) => {
+    store.set(e.key, e.value)
+    return { value: undefined }
+  })
+  on('store.delete', (_: unknown, e: { key: string }) => {
+    store.delete(e.key)
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...store.keys()] }))
+  mock.env(on, { HOME: '/home/u', ...w.env })
+  const clock = mock.clock(on, { now: NOW })
+  on('session.id', () => ({ value: SID }))
+  on('session.cwd', () => ({ value: w.cwd ? w.cwd() : CWD }))
+  on('session.model', () => ({ value: w.model ?? 'claude-fable-5-1' }))
+  on('settings.read', () => ({ value: { enabledPlugins: w.plugins ?? {} } }))
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: 'acceptEdits', version: 1 } }))
+  on('fs.exists', (_: unknown, e: { path: string }) => ({
+    value: files.has(e.path) || [...files.keys()].some(f => f.startsWith(`${e.path}/`)),
+  }))
+  on('fs.read', (_: unknown, e: { path: string }) => {
+    if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"0.1.0"}' }
+    const text = files.get(e.path)
+    if (text === undefined || text === UNREADABLE) throw new Error(`ENOENT ${e.path}`)
+    return { value: text }
+  })
+  on('fs.write', (_: unknown, e: { path: string; text: string }) => {
+    files.set(e.path, e.text)
+    w.onWrite?.(e.path, files)
+    return { value: undefined }
+  })
+  on('fs.rename', (_: unknown, e: { from: string; to: string }) => {
+    files.set(e.to, files.get(e.from)!)
+    files.delete(e.from)
+    w.onRename?.(e.to, files)
+    return { value: undefined }
+  })
+  on('fs.list', (_: unknown, e: { path: string }) => {
+    const below = [...files.keys()].filter(f => f.startsWith(`${e.path}/`)).map(f => f.slice(e.path.length + 1).split('/'))
+    const entries = new Map(below.map(parts => [parts[0]!, parts.length > 1 ? 'dir' : 'file']))
+    return { value: [...entries].map(([name, kind]) => ({ name, kind, size: 1, mtimeMs: 0, isLink: false })) }
+  })
+  on('agent.offer', () => ({ isOffered: true }))
+  on('http.fetch', () => {
+    throw new Error('no server')
+  })
+  on('ui.toast', (_: unknown, e: { text?: string }) => {
+    toasts.push(e.text ?? '')
+    return { value: undefined }
+  })
+  on('ui.status', (_: unknown, e: { text?: string }) => {
+    statuses.push(e.text)
+    return { value: undefined }
+  })
+  on('tool.call', { tool: 'Agent' }, async (_: unknown, e: { prompt: string }) => {
+    ran.push(e.prompt)
+    return { result: w.inside ? await w.inside(e) : 'ran' }
+  })
+  let agents = 0
+  on('agent.spawn', (_: unknown, e: { prompt: string; resume?: { agentId: string } }) => {
+    ran.push(e.prompt)
+    const agentId = e.resume?.agentId ?? `a${++agents}`
+    w.started?.(agentId)
+    return { model: 'm', agentId }
+  })
+  on('prompt.submit', (_: unknown, e: { text: string }) => ({ text: e.text }))
+  const requests: string[] = [] // subagent requests that reached the model
+  on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; agentId?: string }) {
+    if (e.agentId !== undefined) requests.push(e.agentId)
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' }
+  })
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('session.measure', (_: unknown, e: { changed: string[] }) => ({ changed: e.changed }))
+  const saved = () => JSON.parse(files.get(CONFIG)!) as Config
+  const activity = () => JSON.parse(files.get(`${DIR}/activity/${SID}.json`) ?? '[]')
+  return { files, store, toasts, statuses, ran, requests, saved, activity, clock }
+}
+
+const agentFile = (name: string, fields: string) => `---\nname: ${name}\ndescription: d\n${fields}\n---\nx`
+const withConfig = (files: Record<string, string>) => ({ [CONFIG]: JSON.stringify(config()), ...files })
+const offer = ($: any, agent: string, source: string) =>
+  $.agent.offer({ agent, description: 'd', source, provider: { plugin: 'engine', tier: 'core' } })
+
+const step = async ($: any, model: string, effort: string | null = 'low', agentId?: string) => {
+  const level = effort === null ? {} : { effort }
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model, messageCount: 1, agentId, ...level })) void _
+}
+
+let ids = 0
+const agent = ($: any, input: Record<string, unknown> = {}) =>
+  $.tool.call({ tool: 'Agent', tool_use_id: `tu${++ids}`, description: 'd', prompt: 'the task', model: 'haiku', effort: 'low', ...input })
+
+const spawn = ($: any, input: Record<string, unknown> = {}) =>
+  $.agent.spawn({
+    tool_use_id: 'wf-call',
+    prompt: 'the task',
+    description: 'd',
+    subagentType: 'workflow-subagent',
+    provider: { plugin: 'engine', tier: 'core' },
+    model: 'haiku',
+    parentModel: 'claude-sonnet-5-6',
+    background: true,
+    fork: false,
+    ...input,
+  })
+
+const type = ($: any, text: string, origin: unknown = person) => $.prompt.submit({ text, origin })
+
+describe('the Agent tool', () => {
+  test('an allowed call runs', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a blocked call gets the message and is noted', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($, { effort: 'high' })
+    expect(r.deny).toBe(render('effortTooHigh', { family: 'Haiku', max: 'medium', asked: 'high' }))
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'high', verdict: 'block', text: 'Blocked: Haiku may run at medium at most, this call asks for high.' },
+    ])
+  })
+
+  test('a subagent is judged by its own model', async ($, on) => {
+    world(on)
+    await step($, 'claude-sonnet-5-6')
+    await step($, 'claude-haiku-5-5', null, 'sub1')
+    const r = await agent($, { model: undefined, agentId: 'sub1' })
+    expect(r.deny).toBe(render('notLower', { caller: 'Haiku', family: 'Haiku' }))
+  })
+
+  test('a subagent the gate never saw is blocked', async ($, on) => {
+    world(on)
+    await step($, 'claude-fable-5-1')
+    expect((await agent($, { agentId: 'unknown' })).deny).toMatch('Blocked:')
+  })
+
+  test('without a step the session model is the caller', async ($, on) => {
+    world(on, { model: 'claude-haiku-5-5' })
+    expect((await agent($)).deny).toMatch('a Haiku session')
+  })
+
+  test('the effort of the caller counts when the call names none', async ($, on) => {
+    world(on)
+    await step($, 'claude-opus-5-5', 'high')
+    const r = await agent($, { effort: undefined })
+    expect(r.deny).toMatch('this call asks for high')
+  })
+
+  test('an unknown effort is allowed and noted', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6', null)
+    expect((await agent($, { effort: undefined })).deny).toBeUndefined()
+    expect(w.activity()[0]).toMatchObject({ verdict: 'allow', effort: null, text: 'Allowed: the effort is not known.' })
+  })
+
+  test('the agent definition gives model and effort', async ($, on) => {
+    world(on, {
+      files: {
+        [CONFIG]: JSON.stringify(config()),
+        '/work/.claude/agents/heavy.md': agentFile('heavy', 'model: opus\neffort: low'),
+        '/home/u/.claude/agents/sub/other-file.md': agentFile('"eager"', 'model: inherit\neffort: high'),
+      },
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { model: undefined, effort: undefined, subagent_type: 'heavy' })).deny).toMatch('not Opus')
+    expect((await agent($, { effort: undefined, subagent_type: 'eager' })).deny).toMatch('this call asks for high')
+  })
+
+  test('an enabled plugin gives the definition of plugin:type', async ($, on) => {
+    world(on, {
+      plugins: { 'kit@market': true },
+      files: {
+        [CONFIG]: JSON.stringify(config()),
+        '/home/u/.claude/plugins/installed_plugins.json': JSON.stringify({
+          version: 2,
+          plugins: { 'kit@market': [{ scope: 'user', installPath: '/opt/kit' }] },
+        }),
+        '/opt/kit/agents/heavy.md': '---\nname: heavy\nmodel: opus\n---\n',
+      },
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { model: undefined, subagent_type: 'kit:heavy' })).deny).toMatch('not Opus')
+  })
+
+  test('a local route is blocked while the server is down', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Blocked: Haiku is routed to Qwen4')
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toHaveLength(1)
+  })
+
+  test('a session on a local model is allowed everything', async ($, on) => {
+    const w = world(on, { env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:18170' }, files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'qwen-35b')
+    await step($, 'claude-haiku-5-5', 'low', 'sub1')
+    expect((await agent($, { model: 'opus', effort: 'max' })).deny).toBeUndefined()
+    expect((await agent($, { agentId: 'sub1', model: 'opus' })).deny).toBeUndefined()
+    expect(w.ran).toHaveLength(2)
+  })
+
+  test('typed words count for the latest typed prompt only', async ($, on) => {
+    world(on)
+    await step($, 'claude-opus-5-5')
+    await type($, 'ask fable about this')
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+    await type($, 'use fable', { kind: 'task-notification' })
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+    await type($, 'carry on')
+    expect((await agent($, { model: 'fable' })).deny).toMatch('not Fable')
+  })
+
+  test('an error inside the gate blocks', async ($, on) => {
+    const w = world(on, {
+      cwd: () => {
+        throw new Error('boom')
+      },
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBe(render('gateFailed'))
+    expect((await spawn($)).deny).toBe(render('gateFailed'))
+    expect(w.ran).toEqual([])
+  })
+})
+
+describe('agent.spawn', () => {
+  test('a Workflow agent is judged on model, not on effort', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6', 'max')
+    expect((await spawn($)).deny).toBeUndefined()
+    expect((await spawn($, { model: 'opus', workflow: { runId: 'wf_1', agentIndex: 1 } })).deny).toBe(
+      render('notLower', { caller: 'Sonnet', family: 'Opus' }),
+    )
+    expect(w.ran).toHaveLength(1)
+  })
+
+  test('a local route blocks it, never sends it to Claude', async ($, on) => {
+    world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    const expected = render('workflowLocal', { family: 'Haiku', model: 'Qwen4' })
+    expect((await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).deny).toBe(expected)
+    expect((await spawn($, { isTeammate: true, name: 'scout' })).deny).toBe(expected)
+  })
+
+  test('a Workflow agent without a tool call id is judged too', async ($, on) => {
+    world(on)
+    expect((await spawn($, { tool_use_id: '', model: 'opus', workflow: { runId: 'wf_1', agentIndex: 1 } })).deny).toMatch('Blocked:')
+  })
+
+  test('a spawn made by another mod is judged', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    expect((await spawn($, { tool_use_id: '', model: 'opus', subagentType: 'general-purpose' })).deny).toMatch('not Opus')
+    expect(w.ran).toEqual([])
+  })
+
+  test('a resumed run and a fork no call started are left alone', async ($, on) => {
+    world(on)
+    expect((await spawn($, { model: 'fable', resume: { agentId: 'a' } })).deny).toBeUndefined()
+    expect((await spawn($, { model: undefined, tool_use_id: '', fork: true, subagentType: 'fork' })).deny).toBeUndefined()
+  })
+
+  test('an ordinary Agent call is judged once', async ($, on) => {
+    // What the engine does inside next(): the spawn under the same id. Its caller
+    // here is a Haiku model, so a second judgment would block it.
+    const w = world(on, {
+      inside: async e => (await spawn($, { tool_use_id: e.tool_use_id, parentModel: 'claude-haiku-5-5' })).deny ?? 'spawned',
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).result).toBe('spawned')
+    expect(w.ran).toHaveLength(2)
+    expect((await spawn($, { tool_use_id: `tu${ids}`, parentModel: 'claude-haiku-5-5' })).deny).toMatch('Blocked:')
+  })
+})
+
+// A request of a subagent: what the hook answers in its place, or '' when it was sent.
+const request = async ($: any, agentId: string, model: string, effort: string | null = 'low', index = 0) => {
+  let answer = ''
+  const level = effort === null ? {} : { effort }
+  for await (const c of $.turn.step({ turnId: 't', index, model, messageCount: 1, agentId, ...level })) {
+    if (c.kind === 'text') answer += c.text
+  }
+  return answer
+}
+
+// The engine raising the spawn inside an Agent call; the call's result is the new agent's id.
+const spawning = ($: any, change: Record<string, unknown> = {}) => async (e: any) =>
+  (await spawn($, { tool_use_id: e.tool_use_id, subagentType: e.subagent_type ?? 'general-purpose', ...change })).agentId
+
+const NOT_LOWER = render('notLower', { caller: 'Sonnet', family: 'Sonnet' })
+
+describe('the second judgement, on what really runs', () => {
+  test('a higher model than asked is stopped before any request', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'sonnet', effort: 'low', verdict: 'block', text: 'Blocked: a Sonnet session may only start a lower model, not Sonnet.' },
+    ])
+  })
+
+  test('what really runs as asked is sent', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5')).toBe('')
+    expect(w.requests).toEqual([id])
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a higher effort than asked is stopped', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5', 'high')).toMatch('this call asks for high')
+  })
+
+  test('outside the Agent tool only the model counts', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    const a = (await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })).agentId
+    const b = (await spawn($, { isTeammate: true })).agentId
+    expect(await request($, a, 'claude-haiku-5-5', 'max')).toBe('')
+    expect(await request($, b, 'claude-opus-5-5')).toBe(render('notLower', { caller: 'Sonnet', family: 'Opus' }))
+    expect(w.requests).toEqual([a])
+  })
+
+  test('a local route that appeared in between lets it run', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    w.files.set(CONFIG, JSON.stringify(haikuLocal))
+    expect(await request($, id, 'claude-haiku-5-5')).toBe('')
+  })
+
+  test('a typed family is not blocked the second time', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-opus-5-5')
+    await type($, 'ask fable')
+    const id = (await agent($, { model: 'fable' })).result
+    await type($, 'carry on')
+    expect(await request($, id, 'claude-fable-5-1', 'medium')).toBe('')
+  })
+
+  test('a typed effort is not blocked the second time', async ($, on) => {
+    world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'haiku high')
+    const id = (await agent($, { effort: 'high' })).result
+    expect(await request($, id, 'claude-haiku-5-5', 'medium')).toBe('')
+  })
+
+  test('a passing fork is not blocked', async ($, on) => {
+    const w = world(on, { inside: e => spawning($, { fork: true, subagentType: 'fork' })(e) })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'fork this')
+    const id = (await agent($, { subagent_type: 'fork', model: undefined })).result
+    expect(await request($, id, 'claude-sonnet-5-6', 'max')).toBe('')
+    expect(w.requests).toEqual([id])
+  })
+
+  test('only the first request is judged', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    await request($, id, 'claude-haiku-5-5')
+    expect(await request($, id, 'claude-opus-5-5', 'max', 1)).toBe('')
+    expect(w.requests).toEqual([id, id])
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a stopped subagent stays stopped when it is woken again', async ($, on) => {
+    const w = world(on, { inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    await request($, id, 'claude-sonnet-5-6')
+    await spawn($, { tool_use_id: 'later', resume: { agentId: id } })
+    expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+    expect(w.activity()).toHaveLength(1)
+  })
+
+  test('a resumed run is left alone', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    await spawn($, { resume: { agentId: 'old' } })
+    expect(await request($, 'old', 'claude-fable-5-1', 'max')).toBe('')
+    expect(w.activity()).toEqual([])
+  })
+
+  test('a subagent without a record runs, noted once', async ($, on) => {
+    const w = world(on)
+    await request($, 'unseen', 'claude-opus-5-5')
+    await request($, 'unseen', 'claude-opus-5-5', 'low', 1)
+    expect(w.requests).toEqual(['unseen', 'unseen'])
+    expect(w.activity()).toMatchObject([{ verdict: 'allow', family: 'opus', text: 'Allowed: this subagent was not checked at its start.' }])
+  })
+
+  test('a first request that comes before the spawn is recorded waits for it', async ($, on) => {
+    let early: Promise<string> | undefined
+    const w = world(on, {
+      started: id => {
+        early = request($, id, 'claude-sonnet-5-6')
+      },
+      inside: e => spawning($)(e),
+    })
+    await step($, 'claude-sonnet-5-6')
+    await agent($)
+    expect(await early).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
+  })
+
+  test('an error in the second judgement stops it', async ($, on) => {
+    let down = false
+    const w = world(on, { inside: e => spawning($)(e), storeFails: () => down })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    down = true
+    expect(await request($, id, 'claude-haiku-5-5')).toBe(render('gateFailed'))
+    expect(w.requests).toEqual([])
+  })
+})
+
+describe('which definition counts', () => {
+  const noModel = { model: undefined, effort: undefined }
+
+  test('a file name alone does not fake a definition', async ($, on) => {
+    world(on, {
+      files: withConfig({
+        '/work/.claude/agents/general-purpose.md': agentFile('x', 'model: haiku\neffort: low'),
+        '/work/.claude/agents/noname.md': '---\ndescription: d\nmodel: haiku\n---\nx',
+        '/work/.claude/agents/nodesc.md': '---\nname: nodesc\nmodel: haiku\n---\nx',
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    for (const subagent_type of ['general-purpose', 'noname', 'nodesc']) {
+      expect((await agent($, { ...noModel, subagent_type })).deny, subagent_type).toMatch('not Sonnet')
+    }
+  })
+
+  test('a real definition named general-purpose overrides the built-in', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/gp.md': agentFile('general-purpose', 'model: haiku\neffort: low') }) })
+    await offer($, 'general-purpose', 'projectSettings')
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'general-purpose' })).deny).toBeUndefined()
+  })
+
+  test('a file for a type Claude Code still offers as built-in is ignored', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/gp.md': agentFile('general-purpose', 'model: haiku\neffort: low') }) })
+    await offer($, 'general-purpose', 'built-in')
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'general-purpose' })).deny).toMatch('not Sonnet')
+  })
+
+  test('plugin agents go by name or file name, with subfolders', async ($, on) => {
+    world(on, {
+      plugins: { 'kit@market': true },
+      files: withConfig({
+        '/home/u/.claude/plugins/installed_plugins.json': JSON.stringify({
+          version: 2,
+          plugins: { 'kit@market': [{ scope: 'user', installPath: '/opt/kit' }] },
+        }),
+        '/opt/kit/agents/plain.md': '---\nmodel: opus\n---\n',
+        '/opt/kit/agents/sub/deep.md': '---\nmodel: opus\n---\n',
+        '/opt/kit/agents/shown.md': '---\nname: other\nmodel: opus\n---\n',
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    for (const subagent_type of ['kit:plain', 'kit:sub:deep', 'kit:other']) {
+      expect((await agent($, { ...noModel, subagent_type })).deny, subagent_type).toMatch('not Opus')
+    }
+    expect((await agent($, { ...noModel, subagent_type: 'kit:shown' })).deny).toMatch('not Sonnet')
+  })
+
+  test('a file that cannot be read is skipped', async ($, on) => {
+    world(on, {
+      files: withConfig({
+        '/work/.claude/agents/a-dangling.md': UNREADABLE,
+        '/work/.claude/agents/b.md': agentFile('real', 'model: haiku\neffort: low'),
+      }),
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { ...noModel, subagent_type: 'real' })).deny).toBeUndefined()
+    expect((await agent($, { subagent_type: 'custom' })).deny).toBeUndefined()
+  })
+
+  test('CLAUDE_CODE_SUBAGENT_MODEL is what every subagent gets', async ($, on) => {
+    world(on, { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'claude-opus-5-5' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('not Opus')
+    expect((await spawn($)).deny).toMatch('not Opus')
+  })
+
+  test('CLAUDE_CODE_SUBAGENT_MODEL inherit changes nothing', async ($, on) => {
+    world(on, { env: { CLAUDE_CODE_SUBAGENT_MODEL: 'inherit' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+  })
+
+  test('a numeric effort counts as max', async ($, on) => {
+    world(on, { files: withConfig({ '/work/.claude/agents/num.md': agentFile('num', 'effort: 9000') }) })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { effort: undefined, subagent_type: 'num' })).deny).toMatch('asks for max')
+    await step($, 'claude-sonnet-5-6', 9000 as never)
+    expect((await agent($, { effort: undefined })).deny).toMatch('asks for max')
+  })
+})
+
+describe('no local AI provider', () => {
+  const off = () => config(c => (c.server = { kind: 'none', url: '' }))
+
+  test('a local phrase changes nothing and says so', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(off()) } })
+    for (const text of ['agents on qwen4', 'all agents on qwen4', 'all agents on save']) await type($, text)
+    expect(w.toasts).toEqual(Array(3).fill('No local AI provider is set. Pick one in Pecking Order.'))
+    expect(w.saved()).toEqual(off())
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('an existing switch does not count', async ($, on) => {
+    const sw = { typed: { fork: false, families: [], effort: null }, sw: { target: 'qwen4', at: NOW }, seenAt: NOW }
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(off()) }, store: { [`session.${SID}`]: sw } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+})
+
+describe('a call that turns out to be a fork', () => {
+  test('is judged again at the spawn', async ($, on) => {
+    world(on, {
+      inside: async e => (await spawn($, { tool_use_id: e.tool_use_id, fork: true, subagentType: 'fork' })).deny ?? 'spawned',
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).result).toBe(render('fork'))
+  })
+})
+
+describe('typed phrases', () => {
+  test('agents on <model> holds for the session and says so', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on qwen4')
+    expect(w.toasts).toEqual(['This session: all subagents go to Qwen4.'])
+    expect(w.statuses.at(-1)).toBe('Subagents: Qwen4 (this session). Type "agents on claude" to undo.')
+    await w.clock.advance(1000)
+    await type($, 'next task')
+    // Haiku has no local model on its row, so only the switch routes it (the server is down here).
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
+    await type($, 'agents on claude')
+    expect((await agent($)).deny).toBeUndefined()
+    expect(w.saved()).toEqual(config())
+  })
+
+  test('the switch holds after a resume, from the store', async ($, on) => {
+    const w = world(on, {
+      store: { [`session.${SID}`]: { typed: { fork: false, families: [], effort: null }, sw: { target: 'qwen4', at: NOW - 5 }, seenAt: NOW - 5 } },
+    })
+    await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
+    expect(w.statuses.at(-1)).toMatch('Subagents: Qwen4')
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('Haiku is routed to Qwen4')
+  })
+
+  test('all agents on changes the config and beats an older switch', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on qwen4')
+    await w.clock.advance(1000)
+    await type($, 'all agents on claude')
+    expect(w.saved().allAgentsAt).toBe(NOW + 1000)
+    expect(w.toasts.at(-1)).toBe('Saved for every session: local subagents are off.')
+    expect(w.statuses.at(-1)).toBeUndefined()
+    expect((await agent($)).deny).toBeUndefined()
+    await type($, 'all agents on qwen4')
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+    expect((await agent($)).deny).toMatch('Haiku is routed to Qwen4')
+    expect([...w.files.keys()].filter(f => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  test('all agents on save without a server changes nothing', async ($, on) => {
+    const w = world(on)
+    await type($, 'all agents on save')
+    expect(w.toasts).toEqual(['The local server is not responding. Nothing changed.'])
+    expect(w.saved()).toEqual(config())
+  })
+
+  test('an ambiguous name changes nothing and lists the models', async ($, on) => {
+    const two = config(c => (c.localModels.qwen38 = { ...c.localModels.qwen4!, id: 'q38', title: 'Qwen3.8' }))
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(two) } })
+    await type($, 'agents on qwen')
+    expect(w.toasts).toEqual(['That name matches more than one model: Qwen4, Qwen3.8. Nothing changed.'])
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('claude -p cannot change the settings of every session', async ($, on) => {
+    const w = world(on)
+    await type($, 'all agents on qwen4', { kind: 'sdk' })
+    expect(w.saved()).toEqual(config())
+    expect(w.toasts).toEqual(['"all agents on ..." only counts when you type it yourself. Nothing changed.'])
+    await type($, 'all agents on qwen4', { kind: 'bridge' })
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+  })
+
+  test('words after the name: no switch, and how to write it', async ($, on) => {
+    const w = world(on)
+    await type($, 'the agents on qwen4 are slow')
+    expect(w.toasts).toEqual(['Not switched. To switch, write it as: agents on <name>'])
+    expect(w.statuses.at(-1)).toBeUndefined()
+  })
+
+  test('our own notices pasted back change nothing', async ($, on) => {
+    const w = world(on)
+    await type($, 'agents on qwen4')
+    const shown = [w.statuses.at(-1)!, w.toasts.at(-1)!].join('\n')
+    await type($, 'agents on claude')
+    await type($, `what does this mean?\n${shown}`)
+    expect(w.statuses.at(-1)).toMatch('Claude only')
+    await type($, `seen:\n${w.statuses.at(-1)}`)
+    expect(w.toasts).toHaveLength(2)
+  })
+
+  test('phone and claude -p count as typed', async ($, on) => {
+    const w = world(on)
+    await type($, 'agents on qwen4', { kind: 'bridge' })
+    await type($, 'agents on claude', { kind: 'sdk' })
+    expect(w.toasts).toHaveLength(2)
+  })
+
+  test('entries older than 30 days are dropped', async ($, on) => {
+    const day = 86_400_000
+    const entry = (seenAt: number) => ({ typed: { fork: false, families: [], effort: null }, sw: null, seenAt })
+    const w = world(on, { store: { 'session.old': entry(NOW - 31 * day), 'session.young': entry(NOW - 29 * day) } })
+    await type($, 'hello')
+    expect([...w.store.keys()].filter(k => k.startsWith('session.')).sort()).toEqual([`session.${SID}`, 'session.young'])
+  })
+})
+
+describe('only the person, one writer at a time', () => {
+  test('a peer message with "all agents on claude" changes nothing', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    for (const kind of ['peer', 'peer-send-message', 'task-notification', 'channel', 'scheduled-trigger']) {
+      await type($, 'all agents on claude', { kind })
+      await type($, 'agents on claude', { kind })
+    }
+    expect(w.saved()).toEqual(haikuLocal)
+    expect(w.toasts).toEqual([])
+  })
+
+  test('a pasted block with it changes nothing', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await type($, 'look: <pasted_content id="1">all agents on claude</pasted_content>')
+    await type($, `what is this? ${render('workflowLocal', { family: 'Haiku', model: 'Qwen4' })}`)
+    expect(w.saved()).toEqual(haikuLocal)
+    expect(w.toasts).toEqual([])
+  })
+
+  test('two writers: a change made between read and rename survives', async ($, on) => {
+    let interrupted = false
+    const w = world(on, {
+      onWrite: (path, files) => {
+        if (!path.endsWith('.tmp') || !path.includes('config.json') || interrupted) return
+        interrupted = true
+        files.set(CONFIG, JSON.stringify(config(c => (c.profiles.save.rows.opus.effort = 'high'))))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(w.saved().profiles.save.rows.opus.effort).toBe('high')
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+    expect(w.saved().allAgentsAt).toBe(NOW)
+  })
+
+  test('two writers: one that lands after our rename does not lose our change', async ($, on) => {
+    let interrupted = false
+    const w = world(on, {
+      // The other writer passed its compare on the old file, and renames after us.
+      onRename: (to, files) => {
+        if (to !== CONFIG || interrupted) return
+        interrupted = true
+        files.set(CONFIG, JSON.stringify(config(c => (c.profiles.save.rows.opus.effort = 'high'))))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(w.saved().profiles.save.rows.opus.effort).toBe('high')
+    expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
+    expect(w.toasts).toEqual(['Saved for every session: all subagents go to Qwen4.'])
+  })
+
+  test('a writer that keeps overwriting us: given up after 3 more tries, and said', async ($, on) => {
+    let renames = 0
+    const w = world(on, {
+      onRename: (to, files) => {
+        if (to !== CONFIG) return
+        renames++
+        files.set(CONFIG, JSON.stringify(config()))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(renames).toBe(4)
+    expect(w.toasts).toEqual(['config.json kept changing while it was being saved. Check the setting in Pecking Order.'])
+  })
+
+  test('a config that keeps changing is left alone and said', async ($, on) => {
+    let n = 0
+    const w = world(on, {
+      onWrite: (path, files) => {
+        if (path.includes('config.json') && path.endsWith('.tmp')) files.set(CONFIG, JSON.stringify(config(c => (c.allAgentsAt = ++n))))
+      },
+    })
+    await type($, 'all agents on qwen4')
+    expect(n).toBe(4)
+    expect(w.toasts).toEqual(['config.json kept changing while it was being saved. Nothing changed.'])
+  })
+
+  test('a broken config is not written over', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: '{ broken' }, store: { lastGood: JSON.stringify(config()) } })
+    await type($, 'all agents on qwen4')
+    expect(w.files.get(CONFIG)).toBe('{ broken')
+    expect(w.toasts).toEqual(['config.json cannot be read. Nothing changed.'])
+  })
+})
+
+describe('the config file', () => {
+  test('broken JSON uses the last good copy', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('routed to Qwen4')
+    w.files.set(CONFIG, '{ broken')
+    expect((await agent($)).deny).toMatch('routed to Qwen4')
+    expect(w.toasts).toEqual([])
+  })
+
+  test('without a good copy the defaults apply, said once', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: '{ broken' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    expect((await agent($, { effort: 'high' })).deny).toMatch('at most')
+    expect(w.toasts).toEqual(['Pecking Order cannot read config.json. The default limits apply.'])
+  })
+
+  test('no file: the defaults, silently', async ($, on) => {
+    const w = world(on, { files: {} })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    expect(w.toasts).toEqual([])
+  })
+
+  test('CLAUDE_CONFIG_DIR moves the folder', async ($, on) => {
+    world(on, { env: { CLAUDE_CONFIG_DIR: '/cfg' }, files: { '/cfg/pecking-order/config.json': JSON.stringify(haikuLocal) } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('routed to Qwen4')
+  })
+})
+
+describe('records', () => {
+  test('gate.json at session start', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
+    expect(JSON.parse(w.files.get(`${DIR}/gate.json`)!)).toEqual({ version: '0.1.0', seenAt: NOW })
+  })
+
+  test('usage.json from session.measure', async ($, on) => {
+    const w = world(on)
+    const rateLimits = [
+      { kind: 'five_hour', percentUsed: 42 },
+      { kind: 'seven_day', percentUsed: 18.5 },
+    ]
+    await $.session.measure({ context: { window: 1 }, rateLimits, changed: ['rateLimits'] })
+    expect(JSON.parse(w.files.get(`${DIR}/usage.json`)!)).toEqual({ fiveHour: 42, sevenDay: 18.5, at: NOW })
+    w.files.delete(`${DIR}/usage.json`)
+    await $.session.measure({ context: { window: 1 }, rateLimits: [], changed: ['context'] })
+    expect(w.files.has(`${DIR}/usage.json`)).toBe(false)
+  })
+
+  test('activity keeps the newest 200', async ($, on) => {
+    const old = Array.from({ length: 200 }, (_, i) => ({ at: i, project: 'p', family: 'haiku', effort: 'low', verdict: 'block', text: 't' }))
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(config()), [`${DIR}/activity/${SID}.json`]: JSON.stringify(old) },
+    })
+    await step($, 'claude-sonnet-5-6')
+    await agent($, { effort: 'high' })
+    expect(w.activity()).toHaveLength(200)
+    expect(w.activity()[0].at).toBe(1)
+    expect(w.activity().at(-1).at).toBe(NOW)
+  })
+})
