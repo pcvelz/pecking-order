@@ -15,7 +15,7 @@ A plugin that checks each subagent before it starts, and a small menu in the men
 
 ---
 
-> **Alpha.** Settings and texts can still change. There is no download of the menu yet. To build it, install [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the [system packages for Tauri](https://v2.tauri.app/start/prerequisites/), then run `npm ci` and `npm run tauri build` in the `app` folder. The plugin works without the menu.
+> **Alpha.** Settings and texts can still change. The plugin works without the menu.
 
 Pecking Order is for people who use Claude Code and want to decide what their subagents cost: spend freely early in a usage window and save later, by changing one setting. It checks every subagent before it starts. One that breaks a rule is blocked, and the message says what to do instead.
 
@@ -52,7 +52,17 @@ The plugin does the checking. This page calls it the gate. Install it in Claude 
 /plugin install pecking-order@pecking-order
 ```
 
-The menu is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases). It puts one icon in the menu bar or taskbar. Click the icon to open the panel, and click anywhere else to close it. On Ubuntu and other GNOME desktops the icon answers a double click or a middle click, not a single one. A desktop that shows no such icons, like GNOME without the AppIndicator extension, still opens the panel each time you start the app.
+The menu is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases). It has no paid signature from Apple or Microsoft yet, so your system asks at the first start whether you trust it:
+
+| System | File | First start |
+|--------|------|-------------|
+| **macOS** (Apple silicon and Intel) | `...-macos.zip` | Unzip it, move the app to Applications and open it. macOS refuses the first time: go to System Settings, Privacy & Security, and click **Open Anyway**. |
+| **Windows** (x64) | `...-windows-x64-setup.exe` | Run it. If Windows shows "Windows protected your PC", click **More info**, then **Run anyway**. |
+| **Ubuntu 22.04, Debian 12 or newer** (x64) | `...-linux-amd64.deb` | `sudo apt install ./<file>`, then start Pecking Order from your applications. |
+
+`SHA256SUMS.txt` on the same page holds the checksum of each file. For another system, or if you would rather build it yourself, install [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the [system packages for Tauri](https://v2.tauri.app/start/prerequisites/), then run `npm ci` and `npm run tauri build` in the `app` folder.
+
+The menu puts one icon in the menu bar or taskbar. Click the icon to open the panel, and click anywhere else to close it. On Ubuntu and other GNOME desktops the icon answers a double click or a middle click, not a single one. A desktop that shows no such icons, like GNOME without the AppIndicator extension, still opens the panel each time you start the app.
 
 The two share only files under `~/.claude/pecking-order/`, so neither needs the other to be running. A click in the panel saves at once.
 
