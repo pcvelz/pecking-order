@@ -6,7 +6,7 @@ export type Effort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export type ProfileName = 'normal' | 'save'
 
-export type Row = { effort: Effort; local: string | null; lastLocal: string | null; external?: string | null }
+export type Row = { effort: Effort; local: string | null; lastLocal: string | null; external?: string | null; blocked?: string[] }
 
 export type Profile = { onlyLowerModels: boolean; blockForks: boolean; rows: Record<Family, Row> }
 
@@ -52,6 +52,7 @@ export type MessageKey =
   | 'fork'
   | 'workflowLocal'
   | 'localNoWorktree'
+  | 'routeBlocked'
   | 'gateFailed'
 
 export type HelpKey =
@@ -65,12 +66,16 @@ export type HelpKey =
   | 'claudeBoxGrey'
   | 'effortNone'
   | 'localBox'
+  | 'localBoxOn'
+  | 'localBoxBlocked'
   | 'localMissing'
   | 'externalProvider'
   | 'externalAddress'
   | 'externalKey'
   | 'externalModels'
   | 'externalBox'
+  | 'externalBoxOn'
+  | 'externalBoxBlocked'
   | 'externalMissing'
   | 'usage'
   | 'activity'
@@ -80,6 +85,7 @@ export type HelpKey =
 
 export type LocalInput = {
   config: Config
+  family: Family // whose subagents this run is for
   model: string // a key of config.localModels
   prompt: string
   agentType: string | null

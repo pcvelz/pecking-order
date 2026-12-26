@@ -25,7 +25,10 @@ const shape = (checks: Record<string, Check>, optional: Record<string, Check> = 
   Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key])) &&
   Object.entries(optional).every(([key, check]) => !Object.hasOwn(value, key) || check(value[key]))
 
-const row = shape({ effort: oneOf(...EFFORTS), local: orNull(isString), lastLocal: orNull(isString) }, { external: orNull(isString) })
+const row = shape({ effort: oneOf(...EFFORTS), local: orNull(isString), lastLocal: orNull(isString) }, {
+  external: orNull(isString),
+  blocked: listOf(isString),
+})
 const profile = shape({
   onlyLowerModels: isBoolean,
   blockForks: isBoolean,
@@ -73,13 +76,54 @@ export function pickEffort(c: Config, f: Family, e: Effort): Config {
   return withRow(c, c.profile, f, { effort: e, local: null, external: null })
 }
 
+// Without its entry the key is gone: an empty list means no red box.
+const withoutBlocked = (row: Row, key: string): string[] | undefined => {
+  const left = (row.blocked ?? []).filter((one) => one !== key)
+  return left.length > 0 ? left : undefined
+}
+
 export function pickLocal(c: Config, f: Family, model: string): Config {
-  return withRow(c, c.profile, f, { local: model, lastLocal: model, external: null })
+  return withRow(c, c.profile, f, { local: model, lastLocal: model, external: null, blocked: withoutBlocked(c.profiles[c.profile].rows[f], model) })
 }
 
 // An external model is kept one step further: the local choice and the Claude effort stay.
 export function pickExternal(c: Config, f: Family, model: string): Config {
-  return withRow(c, c.profile, f, { external: model })
+  return withRow(c, c.profile, f, { external: model, blocked: withoutBlocked(c.profiles[c.profile].rows[f], model) })
+}
+
+// Whether the row's external choice applies now: set, known, external, and its provider on.
+const externalApplies = (c: Config, row: Row): boolean =>
+  row.external !== undefined &&
+  row.external !== null &&
+  Object.hasOwn(c.localModels, row.external) &&
+  c.localModels[row.external]!.external === true &&
+  externalOn(c)
+
+export type BoxTo = 'ticked' | 'blocked' | 'empty'
+
+// The click round of a local or external box: empty to ticked, ticked to a red box that
+// blocks the model for this row, red to empty. A greyed local box is ticked.
+export function nextBox(c: Config, f: Family, model: string): BoxTo {
+  const row = c.profiles[c.profile].rows[f]
+  if ((row.blocked ?? []).includes(model)) return 'empty'
+  const active = modelExternal(c, model)
+    ? row.external === model && externalApplies(c, row)
+    : row.local === model && !externalApplies(c, row)
+  return active ? 'blocked' : 'ticked'
+}
+
+// Where a click ends, and not one step further: a change is applied again to see whether it was
+// saved. Blocking steps back like an untick: the external choice first, then the local one.
+// lastLocal stays.
+export function setBox(c: Config, f: Family, model: string, to: BoxTo): Config {
+  const row = c.profiles[c.profile].rows[f]
+  if (to === 'ticked') return modelExternal(c, model) ? pickExternal(c, f, model) : pickLocal(c, f, model)
+  if (to === 'empty') return withRow(c, c.profile, f, { blocked: withoutBlocked(row, model) })
+  return withRow(c, c.profile, f, {
+    ...(row.external === model ? { external: null } : {}),
+    ...(row.local === model ? { local: null } : {}),
+    blocked: [...(row.blocked ?? []).filter((one) => one !== model), model],
+  })
 }
 
 // `offered` holds keys of localModels.
@@ -89,12 +133,16 @@ export function pickProfile(c: Config, p: ProfileName, offered: string[]): { con
   const missing: Family[] = []
   for (const family of ['sonnet', 'haiku'] as const) {
     const row = c.profiles[p].rows[family]
+    const blocked = row.blocked ?? []
     const kept = row.external !== undefined && row.external !== null ? c.localModels[row.external] : undefined
+    // a red box is the person's own stop: the row stays on Claude and is not asked for
+    if (kept !== undefined && blocked.includes(row.external!)) continue
     if (kept !== undefined && (kept.loadsOnDemand || offered.includes(row.external!))) {
       continue // a row with an external model counts as filled and keeps it
     }
     const last = row.lastLocal
     const model = last !== null && Object.hasOwn(c.localModels, last) ? c.localModels[last] : undefined
+    if (last !== null && model !== undefined && blocked.includes(last)) continue
     if (last !== null && model !== undefined && (model.loadsOnDemand || offered.includes(last))) {
       next = withRow(next, p, family, { local: last })
     } else {

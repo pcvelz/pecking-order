@@ -136,6 +136,10 @@ export const MESSAGES: Record<MessageKey, string[]> = {
     "Blocked: {family} is routed to {model}, and a local run cannot get its own worktree yet.",
     "Send it again without isolation, or do the work yourself."
   ],
+  "routeBlocked": [
+    "Blocked: {model} is no longer used for {family} subagents.",
+    "They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work."
+  ],
   "gateFailed": [
     "Blocked: Pecking Order could not check this call.",
     "Try once more. If it keeps failing, tell the user."
@@ -153,12 +157,16 @@ export const HELP: Record<HelpKey, string> = {
   "claudeBoxGrey": "Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude.",
   "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most.",
   "localBox": "Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only.",
+  "localBoxOn": "Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes.",
+  "localBoxBlocked": "Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it.",
   "localMissing": "The server does not offer this model now. Subagents sent to it are blocked, never passed to Claude. llama.cpp also needs --jinja.",
   "externalProvider": "A provider you choose that speaks the Anthropic Messages API, for example OpenRouter. Your prompts and code go there. The dot shows whether it is ready.",
   "externalAddress": "The address of the external provider, without /v1 at the end. It must be https, or http on this machine. Emptying it switches External off and forgets the key.",
   "externalKey": "The key the provider gave you. It is kept in a file of its own, never in the settings; the menu never shows it.",
   "externalModels": "The models of this provider that you added, one id per box. Typing works on its own; the provider's list is only suggestions.",
   "externalBox": "Runs this model's subagents on this external model. Your prompts and code go to that provider.",
+  "externalBoxOn": "Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes.",
+  "externalBoxBlocked": "Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it.",
   "externalMissing": "The external provider is not ready: the address must be https and the key file there. Subagents sent to it are blocked, never passed to Claude.",
   "usage": "Your 5-hour and weekly usage as Claude Code last reported it, with the age of the figures. It is only information and changes no rule.",
   "activity": "Recent blocked calls and local runs, newest first: the time, the project, what was asked and why.",

@@ -77,6 +77,7 @@ const config = (over: Partial<LocalModel> = {}): Config => ({
 
 const input = (over: Partial<LocalInput> = {}): LocalInput => ({
   config: config(),
+  family: 'haiku',
   model: 'qwen',
   prompt: 'Count the files.',
   agentType: 'Explore',
@@ -109,19 +110,29 @@ describe('the built-in command', () => {
       `"${PROGRAM}" -p "Read ${run}/task/task.md and do what it says." --agent "Explore" --model "${ID}"` +
         ` --settings "${run}/settings.json" --add-dir "${run}/task" --session-id ${result.resume} --strict-mcp-config --permission-mode default`,
     )
-    expect(paths(f)).toEqual([`${run}/settings.json`, `${run}/task/task.md`])
+    expect(paths(f)).toEqual([`${run}/route.json`, `${run}/settings.json`, `${run}/task/task.md`])
+  })
+
+  test('route.json holds the family and the model key: the gate reads it to stop an old command', async () => {
+    const f = fake()
+    await command(f, { family: 'sonnet' })
+    expect(f.files[file(f, 'route.json')]).toBe('{"family":"sonnet","model":"qwen"}\n')
   })
 
   test('two runs never share a folder or a session', async () => {
     const f = fake()
     expect((await command(f)).resume).not.toBe((await command(f)).resume)
-    expect(paths(f)).toHaveLength(4)
+    expect(paths(f)).toHaveLength(6)
   })
 
   test('CLAUDE_CONFIG_DIR wins over the home folder', async () => {
     const f = fake({ env: { HOME: '/home/a', CLAUDE_CONFIG_DIR: '/cfg' } })
     const result = await command(f)
-    expect(paths(f)[0]).toBe(`/cfg/pecking-order/runs/${result.resume}/settings.json`)
+    expect(paths(f)).toEqual([
+      `/cfg/pecking-order/runs/${result.resume}/route.json`,
+      `/cfg/pecking-order/runs/${result.resume}/settings.json`,
+      `/cfg/pecking-order/runs/${result.resume}/task/task.md`,
+    ])
   })
 
   test('without CLAUDE_CODE_EXECPATH it takes the usual place, as a real path', async () => {
@@ -410,6 +421,7 @@ describe('an external model', () => {
 
   const extInput = (over: Partial<LocalInput> = {}): LocalInput => ({
     config: extConfig(),
+    family: 'haiku',
     model: 'modelx',
     prompt: 'Count the files.',
     agentType: null,

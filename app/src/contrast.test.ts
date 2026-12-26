@@ -29,6 +29,7 @@ const PAIRS = [
   ['on-solid', 'claude-solid'],
   ['on-solid', 'local-solid'],
   ['on-solid', 'external-solid'],
+  ['on-blocked', 'blocked-solid'],
   ['on-grey', 'grey'],
   ['inverse-fg', 'inverse'],
   ['warn', 'bg'],

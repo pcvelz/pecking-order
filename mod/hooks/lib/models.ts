@@ -150,6 +150,9 @@ export function removeModel(c: Config, key: string): Config {
       if (row.local === key) row.local = null
       if (row.lastLocal === key) row.lastLocal = null
       if (row.external === key) row.external = null
+      const blocked = (row.blocked ?? []).filter((one) => one !== key)
+      if (blocked.length > 0) row.blocked = blocked
+      else delete row.blocked
     }
   }
   return { ...c, localModels, profiles }

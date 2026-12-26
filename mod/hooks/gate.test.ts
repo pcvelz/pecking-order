@@ -134,6 +134,14 @@ function world(on: any, w: World = {}) {
     ran.push(e.prompt)
     return { result: w.inside ? await w.inside(e) : 'ran' }
   })
+  on('tool.call', { tool: 'Bash' }, (_: unknown, e: { command: string }) => {
+    ran.push(e.command)
+    return { result: 'ran' }
+  })
+  on('tool.call', { tool: 'PowerShell' }, (_: unknown, e: { command: string }) => {
+    ran.push(e.command)
+    return { result: 'ran' }
+  })
   let agents = 0
   let releaseHang: (() => void) | undefined
   on('agent.spawn', (_: unknown, e: { prompt: string; resume?: { agentId: string } }) => {
@@ -1255,5 +1263,158 @@ describe('records', () => {
     expect(w.activity()).toHaveLength(200)
     expect(w.activity()[0].at).toBe(1)
     expect(w.activity().at(-1).at).toBe(NOW)
+  })
+})
+
+describe('a red box on a row', () => {
+  test('typing the switch on a model red for the session row says so', async ($, on) => {
+    const blocked = config(c => {
+      c.profiles.normal.rows.sonnet.blocked = ['qwen4']
+    })
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(blocked) } })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on qwen4')
+    expect(w.toasts).toEqual(['This session: all subagents go to Qwen4.', 'Qwen4 is blocked for Sonnet in the menu.'])
+    // the switch still applies to families whose row does not block the model
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
+  })
+
+  test('the switch and the row skip a model that is red for the family of the call', async ($, on) => {
+    const blocked = config(c => {
+      c.profiles.normal.rows.haiku = { ...c.profiles.normal.rows.haiku, local: 'qwen4', lastLocal: 'qwen4', blocked: ['qwen4'] }
+    })
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(blocked) } })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on qwen4')
+    expect(w.toasts).toEqual(['This session: all subagents go to Qwen4.'])
+    // haiku's row is red for qwen4: the call falls through to the Claude limits
+    expect((await agent($)).deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
+  })
+
+  test('the row skips a red external box, and the activity says where the work went', async ($, on) => {
+    const blocked = config(c => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = {
+        id: 'vendor/model-name',
+        title: 'Model X',
+        context: 0,
+        loadsOnDemand: true,
+        nicknames: [],
+        runCommand: null,
+        external: true,
+      }
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx', blocked: ['modelx'] }
+    })
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(blocked), [`${DIR}/external.key`]: 'secret-key' },
+      serves: ['q4'],
+    })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Haiku subagents run on Qwen4 here.')
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'local', text: 'Model X is blocked for Haiku. Sent to Qwen4.' },
+    ])
+  })
+})
+
+describe('the old command of a run whose model is red now', () => {
+  const ID = 'aaaaaaaa-1111-2222-3333-444444444444'
+  const RUN = `${DIR}/runs/${ID}`
+  const blocked = (change: (c: Config) => void = () => {}): Config =>
+    config(c => {
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', blocked: ['qwen4'] }
+      change(c)
+    })
+  const files = (change: (c: Config) => void = () => {}, route: string | null = `{"family":"haiku","model":"qwen4"}`): Record<string, string> => ({
+    [CONFIG]: JSON.stringify(blocked(change)),
+    ...(route === null ? {} : { [`${RUN}/route.json`]: route }),
+  })
+  const start = `--settings "${RUN}/settings.json" --session-id ${ID}`
+  const resume = `--settings "${RUN}/settings.json" --resume ${ID}`
+  const bash = ($: any, command: string) => $.tool.call({ tool: 'Bash', command })
+
+  test('the start command is denied, with where the work goes, and noted', async ($, on) => {
+    const w = world(on, { files: files() })
+    const r = await bash($, `claude -p "Read x" ${start}`)
+    expect(r.deny).toBe(render('routeBlocked', { family: 'Haiku', model: 'Qwen4', next: 'Claude' }))
+    expect(r.result).toBeUndefined()
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: null, verdict: 'block', text: 'Blocked: Qwen4 is no longer used for Haiku subagents.' },
+    ])
+  })
+
+  test('--resume is denied too', async ($, on) => {
+    const w = world(on, { files: files() })
+    const r = await bash($, `claude -p "Read x" ${resume}`)
+    expect(r.deny).toBe(render('routeBlocked', { family: 'Haiku', model: 'Qwen4', next: 'Claude' }))
+    expect(w.ran).toEqual([])
+  })
+
+  test('the next model is named when another box picks the row up', async ($, on) => {
+    const w = world(on, {
+      files: files(c => {
+        c.external = { url: 'https://provider.test/api', keyFile: null }
+        c.localModels.modelx = {
+          id: 'vendor/model-name',
+          title: 'Model X',
+          context: 0,
+          loadsOnDemand: true,
+          nicknames: [],
+          runCommand: null,
+          external: true,
+        }
+        c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx', blocked: ['qwen4'] }
+      }),
+    })
+    const r = await bash($, `claude -p "Read x" ${start}`)
+    expect(r.deny).toBe(render('routeBlocked', { family: 'Haiku', model: 'Qwen4', next: 'Model X' }))
+  })
+
+  test('reading the run folder, another command, no route file, and a broken one all pass', async ($, on) => {
+    const w = world(on, { files: files() })
+    for (const command of [
+      `cat "${RUN}/task/task.md"`,
+      `ls "${RUN}"`,
+      'ls /tmp',
+      `grep -r x "${RUN}/task"`,
+    ]) {
+      expect((await bash($, command)).deny, command).toBeUndefined()
+    }
+    expect(w.ran).toHaveLength(4)
+  })
+
+  test('a run without a route file passes', async ($, on) => {
+    world(on, { files: files(() => {}, null) })
+    expect((await bash($, `claude -p "Read x" ${start}`)).deny).toBeUndefined()
+  })
+
+  test('a run with a broken route file passes', async ($, on) => {
+    world(on, { files: files(() => {}, '{ broken') })
+    expect((await bash($, `claude -p "Read x" ${start}`)).deny).toBeUndefined()
+  })
+
+  test('the same model blocked for another family does not stop the run', async ($, on) => {
+    world(on, {
+      files: files(c => {
+        c.profiles.normal.rows.haiku.blocked = undefined
+        c.profiles.normal.rows.sonnet.blocked = ['qwen4']
+      }),
+    })
+    expect((await bash($, `claude -p "Read x" ${start}`)).deny).toBeUndefined()
+  })
+
+  test('PowerShell is judged the same way', async ($, on) => {
+    world(on, { files: files() })
+    const r = await $.tool.call({ tool: 'PowerShell', command: `claude -p "Read x" ${start}` })
+    expect(r.deny).toBe(render('routeBlocked', { family: 'Haiku', model: 'Qwen4', next: 'Claude' }))
+  })
+
+  test('an error in the hook lets the command through', async ($, on) => {
+    world(on, { files: files(), storeFails: () => true })
+    const r = await bash($, `claude -p "Read x" ${start}`)
+    expect(r.deny).toBeUndefined()
   })
 })

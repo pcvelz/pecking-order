@@ -2,7 +2,7 @@
 import * as React from 'react'
 
 import { DEFAULT_CONFIG, HELP, SERVER_LABEL } from '../../mod/hooks/generated/contracts.ts'
-import { FAMILIES, modelExternal, pickEffort, pickExternal, pickLocal, pickProfile } from '../../mod/hooks/lib/config.ts'
+import { FAMILIES, modelExternal, nextBox, pickEffort, pickExternal, pickLocal, pickProfile, setBox } from '../../mod/hooks/lib/config.ts'
 import { isReserved, removeModel, addExternalModel, type Offered } from '../../mod/hooks/lib/models.ts'
 import { hostOf } from '../../mod/hooks/lib/messages.ts'
 import type { Config, Family, ProfileName, Server } from '../../mod/hooks/lib/types.ts'
@@ -257,6 +257,12 @@ export function LimitsTab({
 
   const dropModel = (key: string) => void apply((c) => removeModel(c, key))
 
+  // The box the person saw decides where the click ends, whatever the file says meanwhile.
+  const clickBox = (family: Family, model: string) => {
+    const to = nextBox(config, family, model)
+    void apply((c) => setBox(c, family, model, to))
+  }
+
   const segment = (selected: boolean) =>
     cn('h-6 rounded-[5px] px-3 font-semibold', selected ? 'bg-fg-1 text-bg' : 'text-fg-2 hover:text-fg-1')
 
@@ -326,8 +332,8 @@ export function LimitsTab({
             offered={offered}
             externalReady={external.usable}
             onEffort={(family, effort) => void apply((c) => pickEffort(c, family, effort))}
-            onLocal={(family, model) => void apply((c) => pickLocal(c, family, model))}
-            onExternal={(family, model) => void apply((c) => pickExternal(c, family, model))}
+            onLocal={clickBox}
+            onExternal={clickBox}
             onRename={rename}
           />
           {renameNotice && (

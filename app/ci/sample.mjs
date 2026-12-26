@@ -22,6 +22,7 @@ config.localModels['model-x'] = {
   id: 'vendor/model-name', title: 'Model X', context: 0, loadsOnDemand: true, nicknames: [], runCommand: null, external: true,
 }
 Object.assign(config.profiles.normal.rows.sonnet, { local: models.length > 1 ? 'qwen3.8' : null, external: 'model-x' })
+if (models.length > 0) config.profiles.normal.rows.opus.blocked = ['qwen4']
 
 const dir = join(folder, 'pecking-order')
 mkdirSync(join(dir, 'activity'), { recursive: true })

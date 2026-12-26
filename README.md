@@ -122,6 +122,8 @@ A row set to a local or external model is outside the lower-model and effort lim
 
 An external choice is kept one step further: it greys the local box instead of replacing it, so clicking the local box brings it back as it was.
 
+Each local and external box answers a click in three ways: an empty box ticks it, a ticked box turns into a red **[X]** that blocks the model for that row, and a red box turns empty again. A blocked model is skipped: the row falls back to its next choice (the greyed local box, then Claude), and an agent that still knows the old run command is stopped and told where the work goes. What already runs is not stopped. Blocking is one row and one profile at a time; Claude boxes have no third state.
+
 The same texts as in the table below show in the panel when you hover over a control.
 
 <!-- controls:start -->
@@ -137,12 +139,16 @@ The same texts as in the table below show in the panel when you hover over a con
 | Greyed-out Claude box | Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude. |
 | None box | No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most. |
 | Local box | Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only. |
+| Local box, on | Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes. |
+| Local box, blocked | Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it. |
 | Model not offered | The server does not offer this model now. Subagents sent to it are blocked, never passed to Claude. llama.cpp also needs --jinja. |
 | External provider | A provider you choose that speaks the Anthropic Messages API, for example OpenRouter. Your prompts and code go there. The dot shows whether it is ready. |
 | External address | The address of the external provider, without /v1 at the end. It must be https, or http on this machine. Emptying it switches External off and forgets the key. |
 | External key | The key the provider gave you. It is kept in a file of its own, never in the settings; the menu never shows it. |
 | External models | The models of this provider that you added, one id per box. Typing works on its own; the provider's list is only suggestions. |
 | External box | Runs this model's subagents on this external model. Your prompts and code go to that provider. |
+| External box, on | Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes. |
+| External box, blocked | Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it. |
 | External model not ready | The external provider is not ready: the address must be https and the key file there. Subagents sent to it are blocked, never passed to Claude. |
 | Usage line | Your 5-hour and weekly usage as Claude Code last reported it, with the age of the figures. It is only information and changes no rule. |
 | Activity | Recent blocked calls and local runs, newest first: the time, the project, what was asked and why. |
@@ -358,6 +364,7 @@ A routed task is not a refusal: its first line says where the subagent runs, and
 | `Blocked: forks are off.` | Claude uses a normal subagent. Type "fork" to allow one. |
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
 | `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |
+| `Blocked: Model X is no longer used for Sonnet subagents.` | Send the task again with the Agent tool. It runs on the model the message names; the old command and --resume no longer work. |
 | `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. Until it is solved you can [switch the gate off](#switch-it-off). |
 
 ## Settings file
@@ -378,6 +385,7 @@ The provider's key is not in this file: it lives in `external.key` beside it, or
 | **Provider "None"** | Turns local models off everywhere. The choices stay. |
 | **An empty External address** | Turns External off everywhere and forgets the key. The choices stay. |
 | **The two switches** | Turn off "lower models only" or "block forks" for the profile in use. |
+| **A red box** | Blocks one model for one row. Agents that still know the old command are stopped and sent on. |
 | **`/plugin disable pecking-order@pecking-order`** | Turns the whole gate off. `/plugin enable` with the same name turns it back on. |
 
 ## Requirements

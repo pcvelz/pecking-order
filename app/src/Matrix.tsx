@@ -22,12 +22,13 @@ export const FIT = 5
 
 const SHORT: Record<Effort, string> = { none: 'none', low: 'low', medium: 'med', high: 'high', xhigh: 'xhi', max: 'max' }
 
-type BoxState = 'active' | 'remembered' | 'off'
+type BoxState = 'active' | 'remembered' | 'off' | 'blocked'
 type Half = 'claude' | 'local' | 'external'
 
 const MARK = {
   check: <path d="M20 6 9 17l-5-5" />,
   dash: <path d="M6 12h12" />,
+  cross: <path d="M6 6l12 12M18 6L6 18" />,
 }
 
 function Box({
@@ -70,12 +71,13 @@ function Box({
             active && half === 'claude' && 'border-claude-solid bg-claude-solid text-on-solid',
             active && half === 'local' && 'border-local-solid bg-local-solid text-on-solid',
             active && half === 'external' && 'border-external-solid bg-external-solid text-on-solid',
+            state === 'blocked' && 'border-blocked-solid bg-blocked-solid text-on-blocked',
             (state === 'remembered' || (active && missing)) && 'border-grey bg-grey text-on-grey',
           )}
         >
           {state !== 'off' && (
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
-              {active ? MARK.check : MARK.dash}
+              {active ? MARK.check : state === 'blocked' ? MARK.cross : MARK.dash}
             </svg>
           )}
         </span>
@@ -143,10 +145,10 @@ function Title({
               done.current = false
               setDraft(title)
             }}
-            className={cn('flex max-w-full items-center gap-0.5 truncate rounded px-0.5 font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
+            className={cn('flex max-w-full items-center gap-px truncate rounded font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
           >
             {model?.onlyIn !== undefined && (
-              <svg data-testid="only-in" aria-hidden="true" viewBox="0 0 24 24" width="10" height="10" className="shrink-0 text-fg-3" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round">
+              <svg data-testid="only-in" aria-hidden="true" viewBox="0 0 24 24" width="8" height="8" className="shrink-0 text-fg-3" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round">
                 <path d="M3 6h6l2 3h10v10H3z" />
               </svg>
             )}
@@ -309,15 +311,23 @@ export function Matrix({
                 <div style={localHalf} className={cn('flex bg-local', last && 'rounded-b-lg')}>
                   {localModels.map((key) => {
                     const missing = isMissing(key)
-                    const state: BoxState = row.local === key ? (extApplies ? 'remembered' : 'active') : 'off'
+                    const blockedNow = (row.blocked ?? []).includes(key)
+                    const state: BoxState = blockedNow
+                      ? 'blocked'
+                      : row.local === key
+                        ? extApplies
+                          ? 'remembered'
+                          : 'active'
+                        : 'off'
+                    const title = modelOf(key)?.title ?? key
                     return (
                       <div key={key} className={LOCAL_CELL}>
                         <Box
                           half="local"
                           state={state}
                           missing={missing}
-                          label={modelOf(key)?.title ?? key}
-                          help={missing ? HELP.localMissing : HELP.localBox}
+                          label={blockedNow ? `${title} blocked` : title}
+                          help={blockedNow ? HELP.localBoxBlocked : missing ? HELP.localMissing : state === 'active' ? HELP.localBoxOn : HELP.localBox}
                           onPick={() => onLocal(family, key)}
                         />
                       </div>
@@ -329,15 +339,23 @@ export function Matrix({
                 <div style={externalHalf} className={cn('flex bg-external', gap, last && 'rounded-b-lg')}>
                   {externalModels.map((key) => {
                     const missing = isMissing(key)
-                    const state: BoxState = extApplies && row.external === key ? 'active' : row.external === key ? 'remembered' : 'off'
+                    const blockedNow = (row.blocked ?? []).includes(key)
+                    const state: BoxState = blockedNow
+                      ? 'blocked'
+                      : extApplies && row.external === key
+                        ? 'active'
+                        : row.external === key
+                          ? 'remembered'
+                          : 'off'
+                    const title = modelOf(key)?.title ?? key
                     return (
                       <div key={key} className={LOCAL_CELL}>
                         <Box
                           half="external"
                           state={state}
                           missing={missing}
-                          label={modelOf(key)?.title ?? key}
-                          help={missing ? HELP.externalMissing : HELP.externalBox}
+                          label={blockedNow ? `${title} blocked` : title}
+                          help={blockedNow ? HELP.externalBoxBlocked : missing ? HELP.externalMissing : state === 'active' ? HELP.externalBoxOn : HELP.externalBox}
                           onPick={() => onExternal(family, key)}
                         />
                       </div>

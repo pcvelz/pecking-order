@@ -10,6 +10,7 @@ export const NOTICES = {
   ambiguous: 'That name matches more than one model: {models}. Nothing changed.',
   unclear: 'Not switched. To switch, write it as: agents on <name>',
   noProvider: 'No AI provider is set for that model. Pick one in Pecking Order.',
+  switchBlocked: '{model} is blocked for {family} in the menu.',
   folderLift: '{model} normally does not run in this folder. Allowed for this session, because you typed it.',
   allNotTyped: '"all agents on ..." only counts when you type it yourself. Nothing changed.',
   savedLocal: 'Saved for every session: all subagents go to {model}.',

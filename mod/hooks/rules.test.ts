@@ -416,7 +416,7 @@ describe('a model that may run only in some folders', () => {
 
   test('allowed here the external model applies; elsewhere the greyed box, and the decision says why', () => {
     expect(decideHere(foldered, ALLOWED)).toEqual({ verdict: 'local', via: 'row', model: 'modelx' })
-    expect(decideHere(foldered, ELSEWHERE)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
+    expect(decideHere(foldered, ELSEWHERE)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: { model: 'modelx', why: 'folder' } })
   })
 
   test('elsewhere without a local box the Claude limits apply', () => {
@@ -446,8 +446,79 @@ describe('a model that may run only in some folders', () => {
 
   test('every folder given must be allowed: now and start', () => {
     const both = { folders: ['/work/allowed', '/elsewhere'], home: '/home/u', windows: false }
-    expect(decideHere(foldered, both)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
+    expect(decideHere(foldered, both)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: { model: 'modelx', why: 'folder' } })
     const doubt = { folders: ['/work/allowed'], home: '/home/u', windows: false, doubt: true }
-    expect(decideHere(foldered, doubt)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
+    expect(decideHere(foldered, doubt)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: { model: 'modelx', why: 'folder' } })
+  })
+})
+
+describe('a red box: a blocked model is skipped, on the row and on the switch', () => {
+  const MODELX: LocalModel = {
+    id: 'vendor/model-name',
+    title: 'Model X',
+    context: 0,
+    loadsOnDemand: true,
+    nicknames: [],
+    runCommand: null,
+    external: true,
+  }
+
+  const both = config(c => {
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = MODELX
+    c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx', blocked: ['modelx'] }
+  })
+
+  test('external red: the local box picks it up, and the decision says why', () => {
+    expect(run({ effort: 'max' }, {}, null, both)).toEqual({
+      verdict: 'local',
+      via: 'row',
+      model: 'qwen4',
+      skipped: { model: 'modelx', why: 'blocked' },
+    })
+  })
+
+  test('external and local red: the Claude limits apply', () => {
+    const c = config(c => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = MODELX
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx', blocked: ['modelx', 'qwen4'] }
+    })
+    expect(verdict(run({ effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
+    expect(verdict(run({ effort: 'low' }, {}, null, c))).toBe('allow')
+  })
+
+  test('local red on a row without an external one: the Claude limits apply', () => {
+    const c = config(c => {
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', blocked: ['qwen4'] }
+    })
+    expect(verdict(run({ effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
+    expect(verdict(run({ effort: 'low' }, {}, null, c))).toBe('allow')
+  })
+
+  test('the session switch skips a model that is red for this family', () => {
+    // modelx is red for haiku: the switch to it counts for nothing, the row's local box picks up
+    expect(verdict(run({ family: 'haiku' }, {}, { target: 'modelx', at: 5 }, both))).toBe('local:row:qwen4')
+    // qwen4 is not red: the switch applies, whatever the row says
+    expect(verdict(run({ family: 'fable', effort: 'max' }, {}, { target: 'qwen4', at: 5 }, both))).toBe('local:switch:qwen4')
+    // a row whose switch is skipped and that holds no other model: the Claude limits apply
+    const bare = config(c => {
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: null, lastLocal: null, blocked: ['qwen4'] }
+    })
+    expect(verdict(run({ effort: 'low' }, {}, { target: 'qwen4', at: 5 }, bare))).toBe('allow')
+    expect(verdict(run({ effort: 'high' }, {}, { target: 'qwen4', at: 5 }, bare))).toBe('effortTooHigh')
+  })
+
+  test('a typed family still runs on Claude for that message', () => {
+    expect(verdict(run({ effort: 'medium' }, { families: ['haiku'] }, null, both))).toBe('allow')
+  })
+
+  test('a blocked model in the other profile does not count', () => {
+    const c = config(c => {
+      c.profile = 'save'
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', blocked: ['qwen4'] }
+      c.profiles.save.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4' }
+    })
+    expect(verdict(run({ effort: 'max' }, {}, null, c))).toBe('local:row:qwen4')
   })
 })

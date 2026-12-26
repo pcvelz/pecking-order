@@ -1,5 +1,6 @@
 // Gathers what the rules need about one call or one typed message.
 import type { EngineInterface } from 'claude-code'
+import { FAMILY_LABEL } from '../generated/contracts'
 import { findDefinition } from './definitions'
 import { mayRunHere, modelRoutable, externalOn, type Here } from './config'
 import { changeConfig, loadConfig } from './files'
@@ -65,7 +66,7 @@ export async function resolvedConfig($: EngineInterface, config: Config): Promis
   return { ...config, localModels }
 }
 
-async function sessionRecord($: EngineInterface): Promise<SessionRecord | null> {
+export async function sessionRecord($: EngineInterface): Promise<SessionRecord | null> {
   return ((await $.store.get(`session.${await $.session.id()}`)) as SessionRecord | undefined) ?? null
 }
 
@@ -169,6 +170,14 @@ export async function typedMessage($: EngineInterface, raw: string, origin: stri
   await $.store.set(`session.${await $.session.id()}`, record)
 
   if (target !== null) $.ui.toast(sessionNotice(config, target))
+  if (target !== null && target !== 'claude') {
+    // A red box on the row of the session's own model: the switch is set, but the row skips it.
+    const main = (await $.state.get({ plugin: 'pecking-order', key: 'loop', id: 'main' })).value
+    const family = familyOf(main?.model ?? (await $.session.model()))
+    if (family !== null && (config.profiles[config.profile].rows[family].blocked ?? []).includes(target)) {
+      $.ui.toast(notice('switchBlocked', { model: titleOf(config, target), family: FAMILY_LABEL[family] }))
+    }
+  }
   if (lifted !== '') $.ui.toast(notice('folderLift', { model: titleOf(config, lifted) }))
   if (refused) $.ui.toast(notice('noProvider'))
   if (phrase !== null && 'ambiguous' in phrase) $.ui.toast(notice('ambiguous', { models: phrase.ambiguous.join(', ') }))

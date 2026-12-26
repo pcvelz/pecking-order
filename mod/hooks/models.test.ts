@@ -252,4 +252,14 @@ describe('addExternalModel and removeModel', () => {
     expect(next.profiles.save.rows.haiku).toEqual({ effort: 'medium', local: null, lastLocal: null, external: null })
     expect(c.profiles.save.rows.haiku.local).toBe('modelx') // nothing changed in place
   })
+
+  test('removing a model takes its key out of every blocked list', () => {
+    const c = config()
+    c.localModels.modelx = { ...model('x'), external: true }
+    c.profiles.normal.rows.haiku = { ...c.profiles.normal.rows.haiku, blocked: ['modelx', 'qwen4'] }
+    c.profiles.save.rows.haiku = { ...c.profiles.save.rows.haiku, blocked: ['modelx'] }
+    const next = removeModel(c, 'modelx')
+    expect(next.profiles.normal.rows.haiku.blocked).toEqual(['qwen4'])
+    expect(next.profiles.save.rows.haiku.blocked).toBeUndefined()
+  })
 })

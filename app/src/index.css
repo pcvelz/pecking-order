@@ -24,6 +24,9 @@
   --external-bg: #f2ecfa;
   --external-line: #8a68ad;
   --external-solid: #5b2d8e;
+  --blocked-line: #dc2626;
+  --blocked-solid: #b91c1c;
+  --on-blocked: #ffffff;
   --on-solid: #ffffff;
   --grey: #c3c6cd;
   --on-grey: #2c2f36;
@@ -52,6 +55,9 @@
     --external-bg: #2a2040;
     --external-line: #9a6bc0;
     --external-solid: #c58df2;
+    --blocked-line: #ef4444;
+    --blocked-solid: #f87171;
+    --on-blocked: #16181c;
     --on-solid: #16181c;
     --grey: #5d626c;
     --on-grey: #f0f1f4;

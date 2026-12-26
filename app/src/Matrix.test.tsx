@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { HELP } from '../../mod/hooks/generated/contracts.ts'
-import { pickEffort, pickExternal, pickLocal } from '../../mod/hooks/lib/config.ts'
+import { nextBox, pickEffort, pickExternal, pickLocal, setBox } from '../../mod/hooks/lib/config.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 import { Matrix } from './Matrix.tsx'
 import { model, QWEN4, sample } from './test/fake.ts'
@@ -25,8 +25,8 @@ function Harness({
       offered={offered}
       externalReady={externalReady}
       onEffort={(family, effort) => setConfig((c) => pickEffort(c, family, effort))}
-      onLocal={(family, key) => setConfig((c) => pickLocal(c, family, key))}
-      onExternal={(family, key) => setConfig((c) => pickExternal(c, family, key))}
+      onLocal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
+      onExternal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
       onRename={() => {}}
     />
   )
@@ -127,10 +127,46 @@ describe('Matrix', () => {
     expect(await tip()).toBe(HELP.claudeBox)
     await user.tab()
     expect(document.activeElement).toBe(box('Sonnet', 'Qwen4'))
-    expect(await tip()).toBe(HELP.localBox)
+    expect(await tip()).toBe(HELP.localBoxOn)
     await user.keyboard('{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}')
     expect(document.activeElement).toBe(box('Sonnet', 'medium'))
     expect(await tip()).toBe(HELP.claudeBoxGrey)
+  })
+
+  // hovering the same box again after a click does not reopen the tooltip:
+  // hover a neighbour first, then the box under test
+  const readTip = async (user: ReturnType<typeof show>, family: string, name: string) => {
+    await user.hover(box(family, 'Qwen3.8'))
+    await user.hover(box(family, name))
+    return tip()
+  }
+
+  it('a local box goes round: empty, ticked, red, empty', async () => {
+    const user = show()
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('off')
+    expect(await readTip(user, 'Haiku', 'Qwen4')).toBe(HELP.localBox)
+    await user.click(box('Haiku', 'Qwen4'))
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
+    expect(box('Haiku', 'Qwen4').getAttribute('aria-checked')).toBe('true')
+    expect(await readTip(user, 'Haiku', 'Qwen4')).toBe(HELP.localBoxOn)
+    // the second click blocks it, and the row steps back to Claude
+    await user.click(box('Haiku', 'Qwen4'))
+    expect(box('Haiku', 'Qwen4 blocked').dataset.state).toBe('blocked')
+    expect(box('Haiku', 'Qwen4 blocked').getAttribute('aria-checked')).toBe('false')
+    expect(box('Haiku', 'Qwen4 blocked').getAttribute('aria-label')).toBe('Qwen4 blocked')
+    expect(checked('Haiku')).toEqual(['medium'])
+    expect(await readTip(user, 'Haiku', 'Qwen4 blocked')).toBe(HELP.localBoxBlocked)
+    // the third click makes it empty again
+    await user.click(box('Haiku', 'Qwen4 blocked'))
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('off')
+  })
+
+  it('a red box shows a cross, not a check', async () => {
+    const user = show()
+    await user.click(box('Haiku', 'Qwen4'))
+    await user.click(box('Haiku', 'Qwen4'))
+    expect(box('Haiku', 'Qwen4 blocked').dataset.state).toBe('blocked')
+    expect(box('Haiku', 'Qwen4 blocked').querySelector('svg path')!.getAttribute('d')).toBe('M6 6l12 12M18 6L6 18')
   })
 
   it('the full file name is in the hover text of a local title', async () => {
@@ -192,7 +228,37 @@ describe('the External block', () => {
     expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
   })
 
-  it('external off hides the block; the greyed local box is active again', () => {
+  it('an external box goes round: ticked, red, empty; blocking brings the greyed local box back', async () => {
+    const user = show(pickLocal(extSample(), 'haiku', 'qwen4'))
+    await user.click(box('Haiku', 'Model X'))
+    expect(box('Haiku', 'Model X').dataset.state).toBe('active')
+    await user.hover(box('Haiku', 'Qwen4'))
+    await user.hover(box('Haiku', 'Model X'))
+    expect(await tip()).toBe(HELP.externalBoxOn)
+    await user.click(box('Haiku', 'Model X'))
+    expect(box('Haiku', 'Model X blocked').dataset.state).toBe('blocked')
+    expect(box('Haiku', 'Model X blocked').getAttribute('aria-label')).toBe('Model X blocked')
+    await user.hover(box('Haiku', 'Qwen4'))
+    await user.hover(box('Haiku', 'Model X blocked'))
+    expect(await tip()).toBe(HELP.externalBoxBlocked)
+    // the row steps back: external off, the greyed local box is active again
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
+    expect(box('Haiku', 'Qwen4').getAttribute('aria-checked')).toBe('true')
+    expect(checked('Haiku')).toEqual(['Qwen4'])
+    await user.click(box('Haiku', 'Model X blocked'))
+    expect(box('Haiku', 'Model X').dataset.state).toBe('off')
+  })
+
+  it('a red box stays red while it is remembered, and a row can hold two', async () => {
+    const c = extSample()
+    c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: null, blocked: ['modelx'] }
+    show(c)
+    // modelx is red while qwen4 runs: the red state wins over the greyed one
+    expect(box('Haiku', 'Model X blocked').dataset.state).toBe('blocked')
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
+  })
+
+  it('external off hides the block; the red boxes of a hidden model are kept', () => {
     const off = sample({ external: { url: '', keyFile: null }, localModels: { qwen4: QWEN4, modelx: MODELX } })
     show(pickExternal(pickLocal(off, 'haiku', 'qwen4'), 'haiku', 'modelx'))
     expect(screen.queryByText('External')).toBeNull()
