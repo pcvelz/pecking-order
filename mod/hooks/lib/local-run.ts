@@ -128,6 +128,12 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
   const hasBash = !windows || (await $.tool.list()).some((one: { name: string }) => one.name === 'Bash')
   const tool: Tool = hasBash ? 'Bash' : 'PowerShell'
   const quoted = (text: string) => `"${inDouble(text, tool)}"`
+  // Claude Code gives its own path to the shells it starts, not always to the gate. A plain
+  // `claude` is only the last resort: it may be missing from that shell's PATH.
+  const lookedUp =
+    tool === 'PowerShell'
+      ? "$(if ($env:CLAUDE_CODE_EXECPATH) { $env:CLAUDE_CODE_EXECPATH } else { 'claude' })"
+      : '"${CLAUDE_CODE_EXECPATH:-claude}"'
 
   // The local session never gets more rights than this one. The safety check of
   // `auto` needs a Claude model.
@@ -135,7 +141,7 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
 
   const command = [
     ...(tool === 'PowerShell' ? ['&'] : []),
-    program ? quoted(slashes(program)) : 'claude',
+    program ? quoted(slashes(program)) : lookedUp,
     '-p',
     quoted(`Read ${task} and do what it says.`),
     ...(input.agentType ? ['--agent', quoted(input.agentType)] : []),

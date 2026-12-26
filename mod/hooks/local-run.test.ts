@@ -116,11 +116,18 @@ describe('the built-in command', () => {
     expect(paths(f)[0]).toBe(`/cfg/pecking-order/runs/${result.resume}/settings.json`)
   })
 
-  test('without CLAUDE_CODE_EXECPATH it starts with claude; no type, no --agent', async () => {
+  test('without CLAUDE_CODE_EXECPATH the shell of the tool looks it up; no type, no --agent', async () => {
     const f = fake({ env: { HOME: '/home/a' } })
     const result = await command(f, { agentType: null })
-    expect(result.command.startsWith('claude -p "Read /home/a/')).toBe(true)
+    expect(result.command.startsWith('"${CLAUDE_CODE_EXECPATH:-claude}" -p "Read /home/a/')).toBe(true)
     expect(result.command).not.toContain('--agent')
+
+    const windows = await command(fake({ env: { USERPROFILE: 'C:\\h' }, platform: 'windows', tools: ['PowerShell'] }))
+    expect(
+      windows.command.startsWith(
+        "& $(if ($env:CLAUDE_CODE_EXECPATH) { $env:CLAUDE_CODE_EXECPATH } else { 'claude' }) -p \"Read C:/h/",
+      ),
+    ).toBe(true)
   })
 
   test('auto becomes acceptEdits, every other mode is passed as is', async () => {
