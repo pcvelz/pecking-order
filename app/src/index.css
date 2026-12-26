@@ -1,0 +1,161 @@
+/* From cc-switch (MIT), see THIRD_PARTY.md. Only the checkbox styles. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Claude half warm, local half cool, external violet. contrast.test.ts checks every text pair. */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --border: #d2d6dd;
+  --fg-1: #1a1c21;
+  --fg-2: #4a505a;
+  --fg-3: #666c76;
+  --inverse: #22252b;
+  --inverse-fg: #f4f5f7;
+  --ring: #2f5fd0;
+  --claude-bg: #fbeedb;
+  --claude-line: #a98350;
+  --claude-solid: #8a4f00;
+  --local-bg: #def0f7;
+  --local-line: #5e93a9;
+  --local-solid: #095d7e;
+  --external-bg: #f2ecfa;
+  --external-line: #8a68ad;
+  --external-solid: #5b2d8e;
+  --on-solid: #ffffff;
+  --grey: #c3c6cd;
+  --on-grey: #2c2f36;
+  --warn: #a3231b;
+  --ok: #1d6b34;
+  --ok-solid: #2f9e4f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1d21;
+    --surface: #25282e;
+    --border: #3b4049;
+    --fg-1: #eceef2;
+    --fg-2: #b9bfca;
+    --fg-3: #9aa1ac;
+    --inverse: #eceef2;
+    --inverse-fg: #1b1d21;
+    --ring: #8fb0ff;
+    --claude-bg: #35291a;
+    --claude-line: #9c7c4f;
+    --claude-solid: #f2b45a;
+    --local-bg: #14303c;
+    --local-line: #538498;
+    --local-solid: #63c6ea;
+    --external-bg: #2a2040;
+    --external-line: #9a6bc0;
+    --external-solid: #c58df2;
+    --on-solid: #16181c;
+    --grey: #5d626c;
+    --on-grey: #f0f1f4;
+    --warn: #ff9a90;
+    --ok: #84d49a;
+  }
+}
+
+html {
+  background: transparent;
+}
+
+/* The panel grows with its content; the app sizes its window to it. */
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg-1);
+  font: 13px/18px system-ui, -apple-system, 'Segoe UI', Ubuntu, Cantarell, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+[data-os='mac'] body {
+  background: transparent;
+}
+
+.hairline {
+  height: 1px;
+  margin: 0 14px;
+  background: color-mix(in srgb, var(--fg-1) 13%, transparent);
+}
+
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* One focus ring for everything reached by keyboard. */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@layer components {
+  .ui-checkbox {
+    appearance: none;
+    -webkit-appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--fg-3);
+    border-radius: 4px;
+    background: var(--surface);
+  }
+  .ui-checkbox::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background-color: var(--surface);
+    transform: scale(0);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .ui-checkbox:checked {
+    background-color: var(--fg-1);
+    border-color: var(--fg-1);
+  }
+  .ui-checkbox:checked::before {
+    transform: scale(1);
+  }
+  /* The same checkbox, drawn as a switch. */
+  .ui-checkbox.switch {
+    position: relative;
+    display: inline-block;
+    width: 30px;
+    height: 18px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--grey);
+    transition: background-color 120ms;
+  }
+  .ui-checkbox.switch::before {
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background: #ffffff;
+    -webkit-mask: none;
+    mask: none;
+    transform: none;
+    transition: transform 120ms;
+  }
+  .ui-checkbox.switch:checked {
+    background: var(--ok-solid);
+  }
+  .ui-checkbox.switch:checked::before {
+    transform: translateX(12px);
+  }
+}

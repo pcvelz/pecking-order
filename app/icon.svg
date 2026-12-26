@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Three perches, highest first: warm for Claude, cool for the local one at the bottom. -->
+  <rect x="96" y="96" width="832" height="832" rx="186" fill="#22252b"/>
+  <rect x="232" y="268" width="176" height="128" rx="40" fill="#f2b45a"/>
+  <rect x="232" y="448" width="368" height="128" rx="40" fill="#f2b45a"/>
+  <rect x="232" y="628" width="560" height="128" rx="40" fill="#63c6ea"/>
+</svg>

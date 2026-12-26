@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "profile": "normal",
+  "profiles": {
+    "normal": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": { "effort": "none", "local": null, "lastLocal": null },
+        "opus": { "effort": "low", "local": null, "lastLocal": null },
+        "sonnet": { "effort": "medium", "local": null, "lastLocal": null },
+        "haiku": { "effort": "medium", "local": null, "lastLocal": null }
+      }
+    },
+    "save": {
+      "onlyLowerModels": true,
+      "blockForks": true,
+      "rows": {
+        "fable": { "effort": "none", "local": null, "lastLocal": null },
+        "opus": { "effort": "low", "local": null, "lastLocal": null },
+        "sonnet": { "effort": "medium", "local": null, "lastLocal": null },
+        "haiku": { "effort": "medium", "local": null, "lastLocal": null }
+      }
+    }
+  },
+  "allAgentsAt": null,
+  "server": { "kind": "none", "url": "" },
+  "external": { "url": "", "keyFile": null },
+  "localModels": {},
+  "extraPhrases": { "on": {}, "off": [] }
+}

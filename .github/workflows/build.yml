@@ -1,0 +1,123 @@
+name: build
+
+# Three systems take long to build: by hand, or when the menu changes on dev.
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['app/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      # the panel stays open for its picture
+      PECKING_ORDER_PINNED: '1'
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Install Linux system packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config curl file patchelf libssl-dev \
+            libgtk-3-dev librsvg2-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev \
+            dbus-x11 xvfb openbox imagemagick x11-utils fonts-dejavu-core
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run tauri build
+      - run: cargo test --release
+        working-directory: app/src-tauri
+
+      - name: Picture of the window (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p pictures
+          node ci/fake-server.mjs 8000 2 &
+          for theme in light dark; do
+            node ci/sample.mjs "$RUNNER_TEMP/$theme"
+            open -n "src-tauri/target/release/bundle/macos/Pecking Order.app" \
+              --env "CLAUDE_CONFIG_DIR=$RUNNER_TEMP/$theme" --env "PECKING_ORDER_THEME=$theme" \
+              --env PECKING_ORDER_PINNED=1
+            sleep 15
+            pgrep -x pecking-order
+            screencapture -x "pictures/macos-$theme.png"
+            pkill -x pecking-order
+            sleep 2
+          done
+
+      - name: Picture of the window (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force pictures | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $server = Start-Process node -ArgumentList 'ci/fake-server.mjs', '8000', '2' -PassThru
+          foreach ($theme in 'light', 'dark') {
+            $env:CLAUDE_CONFIG_DIR = "$env:RUNNER_TEMP\$theme"
+            $env:PECKING_ORDER_THEME = $theme
+            node ci/sample.mjs $env:CLAUDE_CONFIG_DIR
+            $app = Start-Process 'src-tauri\target\release\pecking-order.exe' -PassThru
+            Start-Sleep -Seconds 20
+            if ($app.HasExited) { throw "the app stopped with code $($app.ExitCode)" }
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            $graphics = [System.Drawing.Graphics]::FromImage($picture)
+            $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $picture.Save("$PWD\pictures\windows-$theme.png")
+            Stop-Process -Id $app.Id -Force
+            Start-Sleep -Seconds 2
+          }
+          Stop-Process -Id $server.Id -Force
+
+      - name: Picture of the window (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p pictures
+          node ci/fake-server.mjs 8000 2 &
+          export DISPLAY=:99
+          eval "$(dbus-launch --sh-syntax)"
+          Xvfb :99 -screen 0 1024x768x24 &
+          sleep 2
+          openbox &
+          sleep 2
+          for theme in light dark; do
+            node ci/sample.mjs "$RUNNER_TEMP/$theme"
+            CLAUDE_CONFIG_DIR="$RUNNER_TEMP/$theme" PECKING_ORDER_THEME=$theme \
+              GTK_THEME=$([ $theme = dark ] && echo Adwaita:dark || echo Adwaita) \
+              src-tauri/target/release/pecking-order &
+            app=$!
+            sleep 20
+            kill -0 $app
+            import -window root "pictures/linux-$theme.png"
+            kill $app
+            sleep 2
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: app/pictures/
+          if-no-files-found: error

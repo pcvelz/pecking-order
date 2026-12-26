@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Pecking Order config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "profile", "profiles", "allAgentsAt", "server", "localModels", "extraPhrases"],
+  "properties": {
+    "version": { "const": 1 },
+    "profile": { "type": "string", "enum": ["normal", "save"] },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["normal", "save"],
+      "properties": {
+        "normal": { "$ref": "#/definitions/profile" },
+        "save": { "$ref": "#/definitions/profile" }
+      }
+    },
+    "allAgentsAt": { "type": ["number", "null"] },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "url"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["none", "splash", "llamacpp"] },
+        "url": { "type": "string" }
+      }
+    },
+    "localModels": {
+      "type": "object",
+      "propertyNames": { "not": { "enum": ["claude", "save", "normal"] } },
+      "additionalProperties": { "$ref": "#/definitions/localModel" }
+    },
+    "extraPhrases": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "off"],
+      "properties": {
+        "on": { "type": "object", "additionalProperties": { "type": "string" } },
+        "off": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "keepOnClaude": { "type": "array", "items": { "type": "string" } },
+    "wrapperAgents": { "type": "array", "items": { "type": "string" } },
+    "external": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "keyFile"],
+      "properties": {
+        "url": { "type": "string", "description": "Address of the external provider; empty means switched off." },
+        "keyFile": { "type": ["string", "null"], "description": "The provider's key file; null: external.key beside the config file." }
+      }
+    }
+  },
+  "definitions": {
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["onlyLowerModels", "blockForks", "rows"],
+      "properties": {
+        "onlyLowerModels": { "type": "boolean" },
+        "blockForks": { "type": "boolean" },
+        "rows": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["haiku", "sonnet", "opus", "fable"],
+          "properties": {
+            "haiku": { "$ref": "#/definitions/row" },
+            "sonnet": { "$ref": "#/definitions/row" },
+            "opus": { "$ref": "#/definitions/row" },
+            "fable": { "$ref": "#/definitions/row" }
+          }
+        }
+      }
+    },
+    "row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["effort", "local", "lastLocal"],
+      "properties": {
+        "effort": { "type": "string", "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
+        "local": { "type": ["string", "null"] },
+        "lastLocal": { "type": ["string", "null"] },
+        "external": { "type": ["string", "null"], "description": "Key in localModels this row runs on at the external provider; absent means null." }
+      }
+    },
+    "localModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "context", "loadsOnDemand", "nicknames", "runCommand"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "context": { "type": "integer", "minimum": 0, "description": "Tokens, 0 when unknown." },
+        "loadsOnDemand": { "type": "boolean" },
+        "nicknames": { "type": "array", "items": { "type": "string" } },
+        "runCommand": { "type": ["string", "null"] },
+        "external": { "type": "boolean", "description": "True for a model of the external provider." },
+        "onlyIn": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Folders the model may run in, with everything below them; absent: everywhere, empty: nowhere."
+        }
+      }
+    }
+  }
+}
