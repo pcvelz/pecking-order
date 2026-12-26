@@ -51,7 +51,7 @@ The plugin does the checking. This page calls it the gate. Install it in Claude 
 /plugin install pecking-order@pecking-order
 ```
 
-The menu is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases). It puts one icon in the menu bar or taskbar. Click the icon to open the panel, and click anywhere else to close it. On Linux, click the icon and choose Open. A desktop that shows no such icons, like GNOME without the AppIndicator extension, still opens the panel each time you start the app.
+The menu is a separate app. Download it for your system from the [Releases page](https://github.com/pcvelz/pecking-order/releases). It puts one icon in the menu bar or taskbar. Click the icon to open the panel, and click anywhere else to close it. On Ubuntu and other GNOME desktops the icon answers a double click or a middle click, not a single one. A desktop that shows no such icons, like GNOME without the AppIndicator extension, still opens the panel each time you start the app.
 
 The two share only files under `~/.claude/pecking-order/`, so neither needs the other to be running. A click in the panel saves at once.
 

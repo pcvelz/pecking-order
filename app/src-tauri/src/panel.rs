@@ -4,9 +4,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, Rect, WebviewWindow, WindowEvent};
+#[cfg(not(target_os = "linux"))]
+use tauri::Rect;
+use tauri::{
+    App, AppHandle, LogicalPosition, LogicalSize, Manager, Monitor, PhysicalPosition, WebviewWindow, WindowEvent,
+};
 
 pub const LABEL: &str = "main";
 const TRAY: &str = "tray";
@@ -19,7 +22,12 @@ const SAME_CLICK: Duration = Duration::from_millis(250);
 #[derive(Default)]
 pub struct Panel {
     closed: Mutex<Option<Instant>>,
+    /// The icon rect, which macOS and Windows report and Linux does not.
+    #[cfg(not(target_os = "linux"))]
     icon: Mutex<Option<Rect>>,
+    /// Where the icon was last clicked, which Linux reports instead.
+    #[cfg(target_os = "linux")]
+    click: Mutex<Option<(f64, f64)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +47,39 @@ pub fn place(icon: Area, panel: (f64, f64), screen: Area, gap: f64) -> (f64, f64
     let bar_on_top = icon.y + icon.h / 2.0 < screen.y + screen.h / 2.0;
     let y = if bar_on_top { icon.y + icon.h + gap } else { icon.y - h - gap };
     (x, within(y, screen.y, screen.h - h))
+}
+
+/// A click on the icon toggles the panel when a button comes up; the press
+/// down never does.
+fn toggles(button: MouseButton, state: MouseButtonState) -> bool {
+    matches!(button, MouseButton::Left | MouseButton::Right | MouseButton::Middle)
+        && matches!(state, MouseButtonState::Up)
+}
+
+/// The Linux anchor: the remembered click as a point the panel hangs from.
+/// (0, 0), or no click yet, means the tray did not say: then the corner.
+#[cfg(target_os = "linux")]
+fn click_point(click: Option<(f64, f64)>) -> Option<Area> {
+    match click {
+        Some((x, y)) if x != 0.0 || y != 0.0 => Some(Area { x, y, w: 0.0, h: 0.0 }),
+        _ => None,
+    }
+}
+
+/// The anchor the panel hangs from, in physical pixels; unknown means the corner.
+fn anchor(panel: &Panel) -> Option<Area> {
+    #[cfg(target_os = "linux")]
+    {
+        click_point(*panel.click.lock().unwrap())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let icon = (*panel.icon.lock().unwrap())?;
+        // already physical: the scale changes nothing here
+        let at = icon.position.to_physical::<f64>(1.0);
+        let size = icon.size.to_physical::<f64>(1.0);
+        Some(Area { x: at.x, y: at.y, w: size.width, h: size.height })
+    }
 }
 
 /// Kept open and shown at the start, to take pictures of it.
@@ -68,41 +109,51 @@ fn move_to(window: &WebviewWindow, (x, y): (f64, f64), scale: f64) {
     let _ = window.set_position(PhysicalPosition::new(x - border.0, y - border.1));
 }
 
-/// Linux never says where the icon is, and Windows not while the icon is tucked away.
+/// The anchor is unknown: no remembered click on Linux, no icon rect on
+/// Windows while the icon is tucked away.
 fn move_to_corner(window: &WebviewWindow, height: f64) {
     let Ok(Some(screen)) = window.primary_monitor() else { return };
     let scale = screen.scale_factor();
+    move_to(window, corner(free_area(&screen), (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)), scale);
+}
+
+/// The screen without its bars.
+fn free_area(screen: &Monitor) -> Area {
     let area = screen.work_area();
-    let free = Area {
+    Area {
         x: area.position.x as f64,
         y: area.position.y as f64,
         w: area.size.width as f64,
         h: area.size.height as f64,
-    };
-    move_to(window, corner(free, (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)), scale);
+    }
+}
+
+/// A click is a point inside the bar, so a panel that hangs from it would cover the bar.
+fn off_the_bars((x, y): (f64, f64), panel_height: f64, free: Area, gap: f64) -> (f64, f64) {
+    (x, y.min(free.y + free.h - panel_height - gap).max(free.y + gap))
 }
 
 fn move_to_icon(window: &WebviewWindow, height: f64) {
     let panel = window.state::<Panel>();
-    let Some(icon) = *panel.icon.lock().unwrap() else { return move_to_corner(window, height) };
-    // already physical: the scale changes nothing here
-    let at = icon.position.to_physical::<f64>(1.0);
-    let size = icon.size.to_physical::<f64>(1.0);
-    let icon = Area { x: at.x, y: at.y, w: size.width, h: size.height };
-    let centre = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
+    let Some(anchor) = anchor(&panel) else { return move_to_corner(window, height) };
+    let centre = (anchor.x + anchor.w / 2.0, anchor.y + anchor.h / 2.0);
     let monitors = window.available_monitors().unwrap_or_default();
-    let Some((screen, scale)) = monitors
+    let Some((screen, free, scale)) = monitors
         .iter()
         .map(|one| {
             let (at, size) = (one.position(), one.size());
             let area = Area { x: at.x as f64, y: at.y as f64, w: size.width as f64, h: size.height as f64 };
-            (area, one.scale_factor())
+            (area, free_area(one), one.scale_factor())
         })
-        .find(|(one, _)| centre.0 >= one.x && centre.0 < one.x + one.w && centre.1 >= one.y && centre.1 < one.y + one.h)
+        .find(|(one, ..)| centre.0 >= one.x && centre.0 < one.x + one.w && centre.1 >= one.y && centre.1 < one.y + one.h)
     else {
         return move_to_corner(window, height);
     };
-    move_to(window, place(icon, (WIDTH * scale, height * scale), screen, GAP * scale), scale);
+    let mut at = place(anchor, (WIDTH * scale, height * scale), screen, GAP * scale);
+    if cfg!(target_os = "linux") {
+        at = off_the_bars(at, height * scale, free, GAP * scale);
+    }
+    move_to(window, at, scale);
 }
 
 fn height_of(window: &WebviewWindow) -> f64 {
@@ -112,6 +163,7 @@ fn height_of(window: &WebviewWindow) -> f64 {
 
 fn open(app: &AppHandle) {
     let Some(window) = app.get_webview_window(LABEL) else { return };
+    #[cfg(not(target_os = "linux"))]
     if let Some(Ok(Some(rect))) = app.tray_by_id(TRAY).map(|tray| tray.rect()) {
         *app.state::<Panel>().icon.lock().unwrap() = Some(rect);
     }
@@ -201,32 +253,31 @@ pub fn build(app: &mut App) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-    let show = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
-    let leave = MenuItem::with_id(app, "quit", "Quit Pecking Order", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &leave])?;
-
     let icon = match app.default_window_icon() {
         Some(icon) if !cfg!(target_os = "macos") => icon.clone(),
         _ => Image::new_owned(perches(36), 36, 36),
     };
-    TrayIconBuilder::with_id(TRAY)
-        .icon(icon)
-        .icon_as_template(true)
+    let tray = TrayIconBuilder::with_id(TRAY)
+        // A template image: macOS recolours it to match the bar.
+        .icon_templated(icon)
         .tooltip("Pecking Order")
-        .menu(&menu)
-        // Linux tells an app nothing about clicks on its icon: there the menu opens.
-        .show_menu_on_left_click(cfg!(target_os = "linux"))
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => open(app),
-            "quit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+            let TrayIconEvent::Click { button, button_state, .. } = event else { return };
+            // Linux reports where the icon was clicked, not its rect.
+            #[cfg(target_os = "linux")]
+            if let TrayIconEvent::Click { position, .. } = event {
+                let app = tray.app_handle();
+                *app.state::<Panel>().click.lock().unwrap() = Some((position.x, position.y));
+            }
+            if toggles(button, button_state) {
                 toggle(tray.app_handle());
             }
         })
-        .build(app)?;
+        .build(app);
+    if let Err(error) = tray {
+        // No session bus, or a desktop with no icon area: the panel still opens.
+        eprintln!("Pecking Order: no icon in the bar: {error}");
+    }
 
     let window = app.get_webview_window(LABEL).expect("the panel");
     #[cfg(target_os = "linux")]
@@ -261,6 +312,43 @@ mod tests {
     use super::*;
 
     const SCREEN: Area = Area { x: 0.0, y: 0.0, w: 1440.0, h: 900.0 };
+
+    #[test]
+    fn a_click_toggles_the_panel_only_on_the_way_up() {
+        for button in [MouseButton::Left, MouseButton::Right, MouseButton::Middle] {
+            assert!(toggles(button, MouseButtonState::Up));
+            assert!(!toggles(button, MouseButtonState::Down));
+        }
+    }
+
+    #[test]
+    fn the_panel_hangs_below_a_click_point() {
+        let at = Area { x: 1000.0, y: 0.0, w: 0.0, h: 0.0 };
+        assert_eq!(place(at, (372.0, 440.0), SCREEN, 6.0), (814.0, 6.0));
+    }
+
+    #[test]
+    fn a_panel_that_hangs_from_a_click_leaves_the_bar_free() {
+        // a bar of 32 at the top, clicked in its middle
+        let free = Area { y: 32.0, h: 868.0, ..SCREEN };
+        let click = Area { x: 1000.0, y: 16.0, w: 0.0, h: 0.0 };
+        let at = place(click, (372.0, 440.0), SCREEN, 6.0);
+        assert_eq!(off_the_bars(at, 440.0, free, 6.0), (814.0, 38.0));
+        // a bar of 40 at the bottom, clicked in its middle
+        let free = Area { h: 860.0, ..SCREEN };
+        let click = Area { x: 1000.0, y: 880.0, w: 0.0, h: 0.0 };
+        let at = place(click, (372.0, 440.0), SCREEN, 6.0);
+        assert_eq!(off_the_bars(at, 440.0, free, 6.0), (814.0, 414.0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unknown_click_means_the_corner() {
+        assert_eq!(click_point(None), None);
+        assert_eq!(click_point(Some((0.0, 0.0))), None);
+        let at = click_point(Some((20.0, 5.0))).unwrap();
+        assert_eq!((at.x, at.y, at.w, at.h), (20.0, 5.0, 0.0, 0.0));
+    }
 
     #[test]
     fn below_an_icon_in_a_bar_at_the_top() {
