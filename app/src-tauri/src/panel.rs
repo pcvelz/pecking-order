@@ -215,17 +215,9 @@ pub fn fit(window: WebviewWindow, width: f64, height: f64) {
 }
 
 fn set_size(window: &WebviewWindow, width: f64, height: f64) {
-    let size = LogicalSize::new(width, height);
-    // GTK only sizes a window that may be resized, so there the limits keep it fixed.
-    if cfg!(target_os = "linux") {
-        let _ = window.set_min_size(None::<LogicalSize<f64>>);
-        let _ = window.set_max_size(None::<LogicalSize<f64>>);
-        let _ = window.set_size(size);
-        let _ = window.set_min_size(Some(size));
-        let _ = window.set_max_size(Some(size));
-    } else {
-        let _ = window.set_size(size);
-    }
+    // No smallest or largest size beside it: on Linux a window manager can still hold the limits of
+    // the size before, and then the panel does not shrink. Without a border nobody drags its size.
+    let _ = window.set_size(LogicalSize::new(width, height));
 }
 
 #[tauri::command]
