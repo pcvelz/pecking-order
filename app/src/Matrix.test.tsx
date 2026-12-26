@@ -221,7 +221,7 @@ describe('the External block', () => {
     c.localModels.modelx.onlyIn = ['/work/allowed', '~/harmless']
     const user = show(c)
     const title = screen.getByRole('button', { name: 'Model X' })
-    expect(within(title).getByText('§')).toBeTruthy()
+    expect(within(title).getByTestId('only-in')).toBeTruthy()
     await user.hover(title)
     const text = await tip()
     expect(text).toContain('vendor/model-name')

@@ -11,11 +11,14 @@ const ROWS = [...FAMILIES].reverse() // the highest first
 
 const LABEL = 'w-[52px] shrink-0'
 const EFFORT_CELL = 'flex-1 basis-0'
-const LOCAL_CELL = 'min-w-[54px] flex-1 basis-0'
+// No width of its own: a long name must not make its column wider than the boxes below it.
+const LOCAL_CELL = 'w-0 min-w-[54px] flex-1 basis-0'
+const COLUMN = 59
 // The fixed part: label, six effort cells and the gap to the model half.
 const FIXED = 'sticky left-0 z-10 flex shrink-0'
-/** With more models than this the model half scrolls under the fixed part, which then needs a background. */
-export const FIT = 2
+/** The panel grows with the models up to this many. With more they scroll under the fixed part, which
+ * then needs a background. */
+export const FIT = 5
 
 const SHORT: Record<Effort, string> = { none: 'none', low: 'low', medium: 'med', high: 'high', xhigh: 'xhi', max: 'max' }
 
@@ -143,11 +146,11 @@ function Title({
             className={cn('flex max-w-full items-center gap-0.5 truncate rounded px-0.5 font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
           >
             {model?.onlyIn !== undefined && (
-              <span aria-hidden="true" title="" className="text-[9px] leading-none text-fg-3">
-                §
-              </span>
+              <svg data-testid="only-in" aria-hidden="true" viewBox="0 0 24 24" width="10" height="10" className="shrink-0 text-fg-3" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round">
+                <path d="M3 6h6l2 3h10v10H3z" />
+              </svg>
             )}
-            {title}
+            <span className="truncate">{title}</span>
           </button>
         </HoverTip>
       ) : (
@@ -215,8 +218,19 @@ export function Matrix({
   const count = localModels.length + externalModels.length
   const fixed = cn(FIXED, anyHalf && 'pr-1.5', count > FIT && 'bg-bg')
   const claude = cn('bg-claude', anyHalf ? 'w-[168px]' : 'w-[292px]')
-  const halfHeader = (name: string) => (
-    <div className={cn('flex flex-1 justify-center pt-1 font-semibold', name === 'Local' ? 'bg-local' : 'bg-external')}>
+  // Each half is as wide as its columns, in every line of the table alike.
+  const half = (columns: number) => {
+    const wide = Math.max(1, columns)
+    return { flex: `${wide} 1 0px`, minWidth: columns === 0 ? 100 : wide * COLUMN }
+  }
+  const localHalf = half(localModels.length)
+  const externalHalf = half(externalModels.length)
+  const gap = local && 'ml-1.5'
+  const halfHeader = (name: 'Local' | 'External') => (
+    <div
+      style={name === 'Local' ? localHalf : externalHalf}
+      className={cn('flex justify-center rounded-t-lg pt-1 font-semibold', name === 'Local' ? 'bg-local' : cn('bg-external', gap))}
+    >
       {/* stays in view when the models run past the panel */}
       <span className="sticky left-[234px] right-2 px-2">{name}</span>
     </div>
@@ -246,7 +260,7 @@ export function Matrix({
             </div>
           </div>
           {local && (
-            <div className="flex flex-1 bg-local">
+            <div style={localHalf} className="flex bg-local">
               {localModels.map((key) => (
                 <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} onRename={(title) => onRename(key, title)} />
               ))}
@@ -256,7 +270,7 @@ export function Matrix({
             </div>
           )}
           {external && (
-            <div className="flex flex-1 bg-external">
+            <div style={externalHalf} className={cn('flex bg-external', gap)}>
               {externalModels.map((key) => (
                 <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} onRename={(title) => onRename(key, title)} />
               ))}
@@ -292,7 +306,7 @@ export function Matrix({
                 </div>
               </div>
               {local && (
-                <div className={cn('flex flex-1 bg-local', last && 'rounded-b-lg')}>
+                <div style={localHalf} className={cn('flex bg-local', last && 'rounded-b-lg')}>
                   {localModels.map((key) => {
                     const missing = isMissing(key)
                     const state: BoxState = row.local === key ? (extApplies ? 'remembered' : 'active') : 'off'
@@ -312,7 +326,7 @@ export function Matrix({
                 </div>
               )}
               {external && (
-                <div className={cn('flex flex-1 bg-external', last && 'rounded-b-lg')}>
+                <div style={externalHalf} className={cn('flex bg-external', gap, last && 'rounded-b-lg')}>
                   {externalModels.map((key) => {
                     const missing = isMissing(key)
                     const state: BoxState = extApplies && row.external === key ? 'active' : row.external === key ? 'remembered' : 'off'

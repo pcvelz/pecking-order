@@ -43,3 +43,12 @@ describe.each([
     expect(contrast(colors[text!]!, colors[back!]!)).toBeGreaterThanOrEqual(4.5)
   })
 })
+
+// Without its entry in tailwind.config.js a colour class draws nothing, and nothing complains.
+it('every colour has a class name or is used in the style sheet itself', () => {
+  const config = readFileSync(new URL('../tailwind.config.js', import.meta.url), 'utf8')
+  const missing = Object.keys(variables(light!)).filter(
+    (name) => !config.includes(`color('${name}')`) && !css.includes(`var(--${name})`),
+  )
+  expect(missing).toEqual([])
+})
