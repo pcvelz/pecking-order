@@ -78,6 +78,7 @@ const SECOND_LINES = {
   fork: 'Use a normal subagent. Only the user can allow it, by typing "fork".',
   workflowLocal: 'Use the Agent tool instead. Only the user can lift this, by typing "agents on claude".',
   localNoWorktree: 'Send it again without isolation, or do the work yourself.',
+  routeBlocked: 'They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work.',
   gateFailed: 'Try once more. If it keeps failing, tell the user.',
 }
 

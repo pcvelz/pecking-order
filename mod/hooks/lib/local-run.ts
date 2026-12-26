@@ -132,6 +132,9 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
   // The other paths are the run folder plus fixed names.
   if (UNSAFE.test(run) || (program && UNSAFE.test(program))) refuse('path')
   await $.fs.write(task, `${input.prompt}\n\n${REFUSED}\n`)
+  // What this run is for: the gate reads it to stop the old command when the
+  // model is red-boxed meanwhile.
+  await $.fs.write(`${run}/route.json`, `${JSON.stringify({ family: input.family, model: input.model })}\n`)
 
   if (model.runCommand) {
     const command = fill(model.runCommand, { task, model: model.id })

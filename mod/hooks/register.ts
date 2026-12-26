@@ -5,6 +5,7 @@ import { dropOldActivity, note, noteGate, noteUsage } from './lib/activity'
 import { judge, showStatus, typedMessage } from './lib/gate'
 import { prepareLocal } from './lib/local-run'
 import { localDeny, notice, render, titleOf } from './lib/messages'
+import { oldRunBlocked } from './lib/route'
 import { effortOf } from './lib/rules'
 import { checkStart, recordStart, spawnStarting, type Check } from './lib/start'
 
@@ -14,6 +15,13 @@ const TYPED = ['composer', 'bridge', 'sdk']
 const passed = new Map<string, { asFork: boolean; check: Check }>()
 
 const firstLine = (text: string) => text.split('\n')[0]!
+
+// The old command or --resume of a run whose model is red-boxed now is denied,
+// with where the work goes; reading a run's file is left alone.
+async function shellRoute($: any, e: { command?: string }, next: (e: unknown) => unknown) {
+  const deny = await oldRunBlocked($, e.command ?? '')
+  return deny === null ? next(e) : { deny }
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -92,6 +100,7 @@ export const register: Register = on => {
       const result = Object.hasOwn(config.localModels, decision.model)
         ? await prepareLocal($, {
             config,
+            family,
             model: decision.model,
             prompt: e.prompt,
             agentType: e.subagent_type ?? null,
@@ -106,16 +115,24 @@ export const register: Register = on => {
       }
     }
     // A run handed to a model is noted as sent to it; a block keeps its first line.
-    // The folder rule kept the row's first choice out: the greyed box says why.
+    // The row skipped a red box or the folder rule kept its first choice out: the
+    // greyed box says why.
     const text =
       sent === null
         ? firstLine(deny)
         : decision.verdict === 'local' && decision.skipped !== undefined
-          ? `${titleOf(config, decision.skipped)} does not run in this folder. Sent to ${sent}.`
+          ? decision.skipped.why === 'blocked'
+            ? `${titleOf(config, decision.skipped.model)} is blocked for ${FAMILY_LABEL[family]}. Sent to ${sent}.`
+            : `${titleOf(config, decision.skipped.model)} does not run in this folder. Sent to ${sent}.`
           : `Sent to ${sent}.`
     await note($, { family, effort, verdict, text })
     return { deny }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: render('gateFailed') }))
+
+  // The old command or --resume of a run whose model is red-boxed now is denied,
+  // with where the work goes; reading a run's file is left alone.
+  on('tool.call', { tool: 'Bash' }, shellRoute)
+  on('tool.call', { tool: 'PowerShell' }, shellRoute)
 
   // Every other way a subagent starts, another mod's included: judged on model only.
   // Left alone: a resumed run, and a fork the person starts (no tool call).

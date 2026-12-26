@@ -97,6 +97,32 @@ test('external, row.external and onlyIn follow the schema', () => {
   }
 })
 
+test('row.blocked follows the schema', () => {
+  const validate = new Ajv().compile(json('shared/config.schema.json'))
+  const base = json('shared/default-config.json')
+  const row = { ...base.profiles.normal.rows.haiku, blocked: ['qwen4'] }
+  const full = {
+    ...base,
+    profiles: {
+      normal: { ...base.profiles.normal, rows: { ...base.profiles.normal.rows, haiku: row } },
+      save: base.profiles.save,
+    },
+  }
+  assert.ok(validate(full), JSON.stringify(validate.errors))
+  for (const blocked of ['qwen4', [3], { qwen4: true }]) {
+    assert.equal(
+      validate({
+        ...full,
+        profiles: {
+          ...full.profiles,
+          normal: { ...full.profiles.normal, rows: { ...full.profiles.normal.rows, haiku: { ...row, blocked } } },
+        },
+      }),
+      false,
+    )
+  }
+})
+
 // The texts are a contract of their own: changing one means changing it here too.
 const RUN =
   'Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with ' +
@@ -146,6 +172,10 @@ const MESSAGES = {
     'Blocked: {family} is routed to {model}, and a local run cannot get its own worktree yet.',
     'Send it again without isolation, or do the work yourself.',
   ],
+  routeBlocked: [
+    'Blocked: {model} is no longer used for {family} subagents.',
+    'They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work.',
+  ],
   gateFailed: ['Blocked: Pecking Order could not check this call.', 'Try once more. If it keeps failing, tell the user.'],
 }
 
@@ -163,6 +193,7 @@ const PLACEHOLDERS = {
   fork: [],
   workflowLocal: ['family', 'model'],
   localNoWorktree: ['family', 'model'],
+  routeBlocked: ['family', 'model', 'next'],
   gateFailed: [],
 }
 

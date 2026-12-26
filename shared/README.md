@@ -14,6 +14,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `rows.<family>.local`: key in `localModels` this family runs on, or null for Claude.
 - `rows.<family>.lastLocal`: the local model last picked on this row; turning Save on puts it back in `local`.
 - `rows.<family>.external`: key in `localModels` this family runs on at the external provider, or null. Absent means null. Kept while set: the local choice stays greyed.
+- `rows.<family>.blocked`: keys in `localModels` blocked on this row; absent means none. A blocked model is skipped, on the row and on the session switch, and an agent that still knows the old run command is denied, with where the work goes.
 - `allAgentsAt`: time of the last `all agents on ...` phrase in milliseconds since 1970, or null.
 - `server.kind`: `none`, `splash` or `llamacpp`. With `none` every `local` value is ignored but kept.
 - `server.url`: address of the local server.
@@ -47,7 +48,7 @@ file beside it and renames that into place. A reader that finds broken JSON uses
 
 ## Folders of local runs
 
-Each local run gets a folder in `runs/`, beside the config file, with its task and settings. When the menu starts, it
+Each local run gets a folder in `runs/`, beside the config file, with its task and settings. `route.json` in that folder holds the family and the model key of the run; the gate reads it to stop an old command or `--resume` whose model is blocked now. When the menu starts, it
 deletes the ones nothing was written to for 14 days, also when such a run is still waiting. `activity/` holds what
 each session was refused or sent to a local model; the gate deletes a session's file after 30 days without a new line.
 
@@ -59,6 +60,7 @@ either, or to `default-config.json` or `labels.json`, run `npm run sync`.
 Placeholders in messages:
 
 - `{family}`: the model the call is for: Haiku, Sonnet, Opus or Fable.
+- `{next}`: the model that picks the work up now, or Claude (`routeBlocked`).
 - `{model}`: the title of the local or external model.
 - `{server}`: Splash or llama.cpp.
 - `{url}`: the address of the local server.

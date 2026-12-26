@@ -17,7 +17,7 @@ export type Call = {
 export type Decision =
   | { verdict: 'allow'; rule: string }
   | { verdict: 'block'; message: MessageKey; vars: Record<string, string> }
-  | { verdict: 'local'; via: 'switch' | 'row'; model: string; skipped?: string }
+  | { verdict: 'local'; via: 'switch' | 'row'; model: string; skipped?: { model: string; why: 'folder' | 'blocked' } }
 
 export function familyOf(model: string | null | undefined): Family | null {
   const name = (model ?? '').toLowerCase()
@@ -65,6 +65,67 @@ const rank = (family: Family) => FAMILIES.indexOf(family)
 const block = (message: MessageKey, vars: Record<string, string> = {}): Decision => ({ verdict: 'block', message, vars })
 const allow = (rule: string): Decision => ({ verdict: 'allow', rule })
 
+// Where a call of this family is routed: the session switch first, then the row
+// (external, local, Claude). A model that is red on the row is skipped in every
+// way it could be reached; `skipped` says which choice the row passed over, and
+// why. null: no local or external model applies, the Claude rules decide.
+export function pickRoute(
+  config: Config,
+  family: Family,
+  target: string | null, // the active session switch, if there is one
+  sw: SessionSwitch,
+  named: boolean,
+  kept: boolean,
+  here: Here | null,
+): { via: 'switch' | 'row'; model: string; skipped?: { model: string; why: 'folder' | 'blocked' } } | null {
+  const row = config.profiles[config.profile].rows[family]
+  const blocked = row.blocked ?? []
+
+  // 3. The session switch. The person's own typing lifts the folder rule; a
+  //    switch from a claude -p run (an agent can start one) does not.
+  if (!kept && target !== null && target !== 'claude' && !named && !blocked.includes(target)) {
+    const lift = sw?.lift !== false
+    if (lift || mayRunHere(config.localModels[target]!, here)) {
+      return { via: 'switch', model: target }
+    }
+  }
+
+  // 4. The row. A choice that is switched off, red, or not allowed in this folder
+  //    is greyed, not fallen back on after a failure: it was the person's own rule.
+  if (kept || named || target === 'claude') return null
+  const extKey =
+    row.external !== undefined && row.external !== null && Object.hasOwn(config.localModels, row.external)
+      ? row.external
+      : null
+  const ext = extKey !== null ? config.localModels[extKey]! : null
+  const extRed = extKey !== null && blocked.includes(extKey)
+  const extApplies = ext !== null && ext.external === true && externalOn(config) && !extRed
+  if (extApplies && mayRunHere(ext, here)) {
+    return { via: 'row', model: extKey! }
+  }
+  if (row.local !== null && modelRoutable(config, row.local) && !blocked.includes(row.local)) {
+    const local = Object.hasOwn(config.localModels, row.local) ? config.localModels[row.local]! : null
+    if (local === null || mayRunHere(local, here)) {
+      // The folder rule kept the external model out: the greyed box says why in
+      // the activity; a red one says it is blocked.
+      const skipped =
+        extApplies && local !== null && !mayRunHere(ext!, here)
+          ? { model: extKey!, why: 'folder' as const }
+          : extRed && ext !== null && ext.external === true && externalOn(config) && mayRunHere(ext, here)
+            ? { model: extKey!, why: 'blocked' as const }
+            : undefined
+      return { via: 'row', model: row.local, ...(skipped !== undefined ? { skipped } : {}) }
+    }
+  }
+  return null
+}
+
+// The model that picks up this family's subagents now, or null for Claude:
+// what the message of a stopped old run names as the way on.
+export function nextRoute(config: Config, family: Family, sw: SessionSwitch, here: Here | null): string | null {
+  return pickRoute(config, family, activeSwitch(sw, config), sw, false, false, here)?.model ?? null
+}
+
 // The rules in the order of the design: the first that matches decides.
 // `here` is where the session runs: the folder rule is checked against it.
 export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed, here: Here | null = null): Decision {
@@ -93,38 +154,14 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   // Agent types that stay on Claude skip the switch and the row.
   const kept = wrapper || listed(config.keepOnClaude)
 
-  // 3. The session switch. The person's own typing lifts the folder rule; a
-  //    switch from a claude -p run (an agent can start one) does not.
-  if (!kept && target !== null && target !== 'claude' && !named) {
-    const lift = sw?.lift !== false
-    if (lift || mayRunHere(config.localModels[target]!, here)) {
-      return { verdict: 'local', via: 'switch', model: target }
-    }
+  // 3 and 4. The session switch, then the row; a red box on the row is skipped.
+  //    A model the person named in the message runs on Claude for that message,
+  //    within the effort of its greyed box.
+  const routed = pickRoute(config, family, target, sw, named, kept, here)
+  if (routed !== null) {
+    return { verdict: 'local', via: routed.via, model: routed.model, ...(routed.skipped !== undefined ? { skipped: routed.skipped } : {}) }
   }
-
-  // 4. The row: the external model first; then the greyed local one; then Claude.
-  //    A choice that is switched off or not allowed in this folder is greyed, not fallen
-  //    back on after a failure: it was the person's own rule. A model the person
-  //    named in the message runs on Claude for that message, within the row's effort.
   const row = profile.rows[family]
-  if (!kept && !named && target !== 'claude') {
-    const ext =
-      row.external !== undefined && row.external !== null && Object.hasOwn(config.localModels, row.external)
-        ? config.localModels[row.external]!
-        : null
-    const extApplies = ext !== null && ext.external === true && externalOn(config)
-    if (extApplies && mayRunHere(ext!, here)) {
-      return { verdict: 'local', via: 'row', model: row.external! }
-    }
-    if (row.local !== null && modelRoutable(config, row.local)) {
-      const local = Object.hasOwn(config.localModels, row.local) ? config.localModels[row.local]! : null
-      if (local === null || mayRunHere(local, here)) {
-        // The folder rule kept the external model out: the greyed box says why in the activity.
-        const skipped = extApplies && local !== null && !mayRunHere(ext!, here) ? row.external! : undefined
-        return { verdict: 'local', via: 'row', model: row.local, ...(skipped !== undefined ? { skipped } : {}) }
-      }
-    }
-  }
 
   // 5. Lower models only. Nothing is known to be lower than an unknown caller.
   if (profile.onlyLowerModels && !named && !(wrapper && call.isMain)) {

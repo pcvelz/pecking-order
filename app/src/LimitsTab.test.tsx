@@ -284,6 +284,32 @@ describe('Limits tab', () => {
     expect(Object.keys(backend.config.localModels)).toHaveLength(2)
   })
 
+  it('Reset clears the red boxes of the profile', async () => {
+    const config = sample()
+    config.profiles.normal.rows.haiku = { effort: 'medium', local: null, lastLocal: 'qwen4', blocked: ['qwen4'] }
+    const backend = new FakeBackend(config)
+    const user = await open(backend)
+    await user.click(button('Reset'))
+    await waitFor(() => expect(backend.config.profiles.normal.rows.haiku.blocked).toBeUndefined())
+  })
+
+  it('the click round is saved: ticked, red, empty', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    await user.click(box('Haiku', 'Qwen4'))
+    await waitFor(() => expect(backend.config.profiles.normal.rows.haiku.local).toBe('qwen4'))
+    await user.click(box('Haiku', 'Qwen4'))
+    await waitFor(() => expect(backend.config.profiles.normal.rows.haiku.blocked).toEqual(['qwen4']))
+    expect(backend.config.profiles.normal.rows.haiku.local).toBeNull()
+    expect(backend.config.profiles.normal.rows.haiku.lastLocal).toBe('qwen4')
+    await user.click(box('Haiku', 'Qwen4 blocked'))
+    await waitFor(() => expect(backend.config.profiles.normal.rows.haiku.blocked).toBeUndefined())
+    expect(backend.config.profiles.normal.rows.haiku.local).toBeNull()
+    // one write for each click, and no complaint
+    expect(backend.writes).toBe(3)
+    expect(screen.queryByText(/kept changing/)).toBeNull()
+  })
+
   it('Reset in Save keeps the remembered local models in use', async () => {
     const config = sample({ profile: 'save' })
     config.profiles.save.rows.sonnet = { effort: 'high', local: null, lastLocal: 'qwen3.8' }
@@ -514,6 +540,36 @@ describe('the external provider in the panel', () => {
     // rows that held it go back to what they had; others are untouched
     expect(backend.config.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', external: null, lastLocal: 'qwen4' })
     expect(backend.config.profiles.save.rows.haiku).toMatchObject({ local: null, external: null, lastLocal: null })
+  })
+
+  it('removing a model takes its key out of the red boxes', async () => {
+    const config = { ...extSample(), localModels: { qwen4: QWEN4, modelx: MODELX } }
+    config.server = { kind: 'splash', url: 'http://127.0.0.1:8000' }
+    config.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', blocked: ['modelx', 'qwen4'] }
+    const backend = new FakeBackend(config)
+    backend.externalKey = 'secret'
+    const user = await open(backend)
+    await user.click(button('External'))
+    await user.click(screen.getByRole('button', { name: 'Remove Model X' }))
+    await waitFor(() => expect(backend.config.profiles.normal.rows.haiku.blocked).toEqual(['qwen4']))
+  })
+
+  it('Save with a red remembered model stays on Claude and asks nothing', async () => {
+    const config = sample()
+    config.profiles.save.rows.sonnet = { effort: 'medium', local: null, lastLocal: 'qwen4', blocked: ['qwen4'] }
+    config.profiles.save.rows.haiku = { effort: 'medium', local: null, lastLocal: 'qwen4' }
+    const backend = new FakeBackend(config)
+    const user = await open(backend)
+    await connected()
+    await user.click(button('Save'))
+    // no dialog for the red row: it stays on Claude, the red box stays red
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(pressed('Save')).toBe(true))
+    expect(backend.config.profiles.save.rows.sonnet).toMatchObject({ local: null, blocked: ['qwen4'] })
+    expect(backend.config.profiles.save.rows.haiku).toMatchObject({ local: 'qwen4' })
+    // the Sonnet row shows Claude active, and the box still reads blocked
+    expect(box('Sonnet', 'medium').getAttribute('aria-checked')).toBe('true')
+    expect(box('Sonnet', 'Qwen4 blocked').dataset.state).toBe('blocked')
   })
 
   it('another host than before forgets the saved key', async () => {

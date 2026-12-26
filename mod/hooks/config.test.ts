@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { DEFAULT_CONFIG } from './generated/contracts'
 import {
   applyAll,
+  nextBox,
   externalAddressOk,
   mayRunHere,
   parseConfig,
@@ -9,8 +10,9 @@ import {
   pickExternal,
   pickLocal,
   pickProfile,
+  setBox,
 } from './lib/config'
-import type { Config, LocalModel } from './lib/types'
+import type { Config, Family, LocalModel } from './lib/types'
 
 const model = (title: string, id: string): LocalModel => ({
   id,
@@ -33,6 +35,8 @@ const saveWithLast = (): Config => {
   c.profiles.save.rows.haiku.lastLocal = 'qwen4'
   return c
 }
+
+const click = (c: Config, family: Family, model: string) => setBox(c, family, model, nextBox(c, family, model))
 
 describe('parseConfig', () => {
   test('accepts the default config and one with models', () => {
@@ -96,6 +100,20 @@ describe('parseConfig', () => {
     c.profiles.normal.rows.haiku.external = 'qwen4'
     expect(parseConfig(JSON.stringify(c))).toEqual(c)
     expect(parseConfig(JSON.stringify({ ...c, external: { url: '', keyFile: null } }))).not.toBeNull()
+  })
+
+  test('row.blocked: absent is fine, a list of keys is fine, other shapes are not', () => {
+    const c = withModels()
+    expect(parseConfig(JSON.stringify(c))).toEqual(c) // absent
+    c.profiles.normal.rows.haiku.blocked = ['qwen4', 'modelx']
+    expect(parseConfig(JSON.stringify(c))).toEqual(c)
+    const bad = (change: (c: any) => void) => {
+      const broken: any = structuredClone(c)
+      change(broken)
+      return parseConfig(JSON.stringify(broken))
+    }
+    expect(bad(c => (c.profiles.normal.rows.haiku.blocked = 'qwen4'))).toBeNull()
+    expect(bad(c => (c.profiles.normal.rows.haiku.blocked = [3]))).toBeNull()
   })
 })
 
@@ -225,8 +243,128 @@ describe('changes', () => {
   })
 })
 
-describe('pickProfile with an external model', () => {
-  const saveWithExternal = (): Config => {
+describe('the click round: empty, ticked, red, empty', () => {
+  const externalized = (): Config => {
+    const c = withModels()
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = { ...model('Model X', 'vendor/model-name'), external: true, loadsOnDemand: true }
+    return c
+  }
+
+  test('a local box goes round: empty to ticked, ticked to red, red to empty', () => {
+    let c = withModels()
+    c = click(c, 'haiku', 'qwen4')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', lastLocal: 'qwen4' })
+    expect(c.profiles.normal.rows.haiku.blocked).toBeUndefined()
+    c = click(c, 'haiku', 'qwen4')
+    // blocking steps back like an untick: local is null, lastLocal stays
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: null, lastLocal: 'qwen4', blocked: ['qwen4'] })
+    c = click(c, 'haiku', 'qwen4')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: null, lastLocal: 'qwen4', blocked: undefined })
+  })
+
+  test('an external box goes round, and blocking it brings the greyed local box back', () => {
+    let c = externalized()
+    c = click(c, 'haiku', 'modelx')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ external: 'modelx' })
+    c = click(c, 'haiku', 'qwen4')
+    c = click(c, 'haiku', 'modelx')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', external: 'modelx', blocked: undefined })
+    c = click(c, 'haiku', 'modelx')
+    // the row steps back: external off, the greyed local box is active again
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', external: null, blocked: ['modelx'] })
+    c = click(c, 'haiku', 'modelx')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ external: null, blocked: undefined })
+  })
+
+  test('the greyed local box under an external one goes back to ticked, the external one off', () => {
+    let c = externalized()
+    c = click(c, 'haiku', 'qwen4')
+    c = click(c, 'haiku', 'modelx')
+    c = click(c, 'haiku', 'qwen4')
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', lastLocal: 'qwen4', external: null })
+  })
+
+  test('several boxes of a row can be red at once', () => {
+    let c = externalized()
+    c = click(c, 'haiku', 'qwen4')
+    c = click(c, 'haiku', 'qwen4') // qwen4 red
+    c = click(c, 'haiku', 'modelx')
+    c = click(c, 'haiku', 'modelx') // modelx red
+    expect(c.profiles.normal.rows.haiku.blocked).toEqual(['qwen4', 'modelx'])
+    expect(c.profiles.normal.rows.haiku).toMatchObject({ local: null, external: null })
+    // unblocking one leaves the other red
+    c = click(c, 'haiku', 'qwen4')
+    expect(c.profiles.normal.rows.haiku.blocked).toEqual(['modelx'])
+  })
+
+  test('picking a box removes it from blocked; another red box stays red', () => {
+    const c = externalized()
+    c.profiles.normal.rows.haiku = { ...c.profiles.normal.rows.haiku, blocked: ['qwen4', 'modelx'] }
+    // a red box answers the click by emptying; the picks of the save dialog and
+    // the phrases tick and unblock in one go
+    const picked = pickLocal(c, 'haiku', 'qwen4')
+    expect(picked.profiles.normal.rows.haiku).toMatchObject({ local: 'qwen4', blocked: ['modelx'] })
+  })
+
+  test('blocking works per profile', () => {
+    let c = withModels()
+    c = click(c, 'haiku', 'qwen4')
+    c = click(c, 'haiku', 'qwen4')
+    expect(c.profiles.normal.rows.haiku.blocked).toEqual(['qwen4'])
+    expect(c.profiles.save.rows.haiku.blocked).toBeUndefined()
+  })
+})
+
+describe('blocked and the wider changes', () => {
+  const withExternal = (): Config => {
+    const c = withModels()
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = { ...model('Model X', 'vendor/model-name'), external: true, loadsOnDemand: true }
+    return c
+  }
+
+  test('"all agents on X" unblocks X on all rows of the profile', () => {
+    const c = withExternal()
+    c.profiles.normal.rows.haiku = { ...c.profiles.normal.rows.haiku, blocked: ['qwen4', 'modelx'] }
+    c.profiles.normal.rows.sonnet = { ...c.profiles.normal.rows.sonnet, blocked: ['qwen4'] }
+    const { config } = applyAll(c, { model: 'qwen4' }, [], 9)
+    // the picked model is unblocked everywhere; other red boxes stay red
+    expect(config.profiles.normal.rows.haiku.blocked).toEqual(['modelx'])
+    expect(config.profiles.normal.rows.sonnet.blocked).toBeUndefined()
+    expect(config.profiles.normal.rows.opus.blocked).toBeUndefined()
+  })
+
+  test('"all agents on claude" leaves the red boxes red', () => {
+    const c = withExternal()
+    c.profiles.normal.rows.haiku = { ...c.profiles.normal.rows.haiku, local: 'qwen4', lastLocal: 'qwen4', blocked: ['modelx'] }
+    const { config } = applyAll(c, 'claude', [], 9)
+    expect(config.profiles.normal.rows.haiku).toMatchObject({ local: null, blocked: ['modelx'] })
+  })
+
+  test('pickProfile to save with a red remembered model stays on Claude and asks nothing', () => {
+    const c = withModels()
+    c.profiles.save.rows.sonnet = { ...c.profiles.save.rows.sonnet, lastLocal: 'qwen4', blocked: ['qwen4'] }
+    c.profiles.save.rows.haiku = { ...c.profiles.save.rows.haiku, lastLocal: 'qwen4' }
+    const { config, missing } = pickProfile(c, 'save', ['qwen4'])
+    expect(missing).toEqual([])
+    expect(config.profile).toBe('save')
+    // the red box stays red, the row stays on Claude
+    expect(config.profiles.save.rows.sonnet).toMatchObject({ local: null, blocked: ['qwen4'] })
+    expect(config.profiles.save.rows.haiku).toMatchObject({ local: 'qwen4' })
+  })
+
+  test('a red external in the save profile is not asked for either', () => {
+    const c = withExternal()
+    c.profiles.save.rows.sonnet = { ...c.profiles.save.rows.sonnet, external: 'modelx', blocked: ['modelx'] }
+    c.profiles.save.rows.haiku = { ...c.profiles.save.rows.haiku, lastLocal: 'qwen4' }
+    const { config, missing } = pickProfile(c, 'save', ['qwen4'])
+    expect(missing).toEqual([])
+    expect(config.profiles.save.rows.sonnet).toMatchObject({ external: 'modelx', blocked: ['modelx'] })
+  })
+})
+
+describe('pickProfile with an external model', () => {  const saveWithExternal = (): Config => {
     const c = withModels()
     c.localModels.modelx = { ...model('Model X', 'vendor/model-name'), external: true, loadsOnDemand: true }
     c.localModels.qwen4.loadsOnDemand = true
@@ -330,4 +468,12 @@ describe('mayRunHere', () => {
     expect(mayRunHere(m(['C:\\Work\\Other']), win)).toBe(false)
     expect(mayRunHere(m(['c:\\work\\allowed']), { folders: ['c:/work/allowed/x'], home: 'c:\\home', windows: true })).toBe(true)
   })
+})
+
+test('where a click ends is the same when the change is applied twice', () => {
+  // the menu applies a change again to see whether it was saved
+  for (const to of ['ticked', 'blocked', 'empty'] as const) {
+    const once = setBox(withModels(), 'haiku', 'qwen4', to)
+    expect(JSON.stringify(setBox(once, 'haiku', 'qwen4', to))).toBe(JSON.stringify(once))
+  }
 })

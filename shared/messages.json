@@ -60,6 +60,10 @@
     "Blocked: {family} is routed to {model}, and a local run cannot get its own worktree yet.",
     "Send it again without isolation, or do the work yourself."
   ],
+  "routeBlocked": [
+    "Blocked: {model} is no longer used for {family} subagents.",
+    "They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work."
+  ],
   "gateFailed": [
     "Blocked: Pecking Order could not check this call.",
     "Try once more. If it keeps failing, tell the user."

@@ -81,7 +81,8 @@
         "effort": { "type": "string", "enum": ["none", "low", "medium", "high", "xhigh", "max"] },
         "local": { "type": ["string", "null"] },
         "lastLocal": { "type": ["string", "null"] },
-        "external": { "type": ["string", "null"], "description": "Key in localModels this row runs on at the external provider; absent means null." }
+        "external": { "type": ["string", "null"], "description": "Key in localModels this row runs on at the external provider; absent means null." },
+        "blocked": { "type": "array", "items": { "type": "string" }, "description": "Keys of localModels blocked on this row; absent means none." }
       }
     },
     "localModel": {
