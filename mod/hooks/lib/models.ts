@@ -54,6 +54,21 @@ export function mergeListing(kind: 'splash' | 'llamacpp', body: unknown): Offere
   })
 }
 
+// The external provider's list is the common format: one id and a context
+// length per model, nothing to merge or skip. It is never trusted for more
+// than suggestions: the run is what counts.
+export function mergeExternalListing(body: unknown): Offered[] {
+  const data = (body as { data?: unknown } | null)?.data
+  if (!Array.isArray(data)) return []
+  return (data as (Entry | null)[])
+    .filter((entry): entry is Entry => Boolean(entry) && typeof entry?.id === 'string' && entry.id !== '')
+    .map((entry) => ({
+      id: entry.id as string,
+      names: [entry.id as string],
+      context: typeof entry.context_length === 'number' && entry.context_length > 0 ? entry.context_length : null,
+    }))
+}
+
 export function isOffered(model: LocalModel, offered: Offered[]): boolean {
   return offered.some((one) => one.id === model.id || one.names.includes(model.id))
 }
@@ -104,4 +119,38 @@ export function remember(c: Config, offered: Offered[]): Config {
     }
   }
   return { ...c, localModels }
+}
+
+// One model typed or picked from the external provider's suggestions. The id
+// is sent as it stands; the provider is asked nothing before a run.
+export function addExternalModel(c: Config, id: string, context: number): Config {
+  const taken = [
+    ...Object.keys(c.localModels),
+    ...Object.values(c.localModels).flatMap((model) => [model.title, ...model.nicknames]),
+  ]
+  const title = shortName(id, taken)
+  let key = title.toLowerCase()
+  for (let n = 2; Object.hasOwn(c.localModels, key); n++) key = `${title.toLowerCase()}-${n}`
+  return {
+    ...c,
+    localModels: {
+      ...c.localModels,
+      [key]: { id, title, context, loadsOnDemand: true, nicknames: [], runCommand: null, external: true },
+    },
+  }
+}
+
+// A removed model lets every row that held it fall back: the greyed box, or Claude.
+export function removeModel(c: Config, key: string): Config {
+  const localModels = { ...c.localModels }
+  delete localModels[key]
+  const profiles = structuredClone(c.profiles)
+  for (const profile of Object.values(profiles)) {
+    for (const row of Object.values(profile.rows)) {
+      if (row.local === key) row.local = null
+      if (row.lastLocal === key) row.lastLocal = null
+      if (row.external === key) row.external = null
+    }
+  }
+  return { ...c, localModels, profiles }
 }

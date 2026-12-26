@@ -21,6 +21,19 @@ export async function readIfThere($: EngineInterface, path: string): Promise<str
   return (await $.fs.exists(path)) ? await $.fs.read(path) : null
 }
 
+// Where the external provider's key lives: beside the config unless the config
+// names a file, which may start with ~/.
+export async function externalKeyFile($: EngineInterface, config: Config): Promise<string> {
+  const set = config.external?.keyFile
+  if (!set) return `${await dataDir($)}/external.key`
+  if (set === '~' || set.startsWith('~/')) {
+    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+    if (!home) throw new Error('no home folder')
+    return `${home.replace(/\\/g, '/').replace(/\/+$/, '')}${set.slice(1)}`
+  }
+  return set
+}
+
 // A reader never sees half a file: write beside it, then rename into place.
 export async function writeWhole($: EngineInterface, path: string, text: string): Promise<void> {
   const tmp = `${path}.${await $.session.id()}.tmp`

@@ -206,7 +206,7 @@ describe('planAll', () => {
   test('without a provider nothing local is saved', () => {
     const c = { ...config(), server: { kind: 'none' as const, url: '' } }
     for (const target of [qwen4, 'save' as const]) {
-      expect(planAll(c, target, [], 9)).toEqual({ config: null, notice: 'No local AI provider is set. Pick one in Pecking Order.' })
+      expect(planAll(c, target, [], 9)).toEqual({ config: null, notice: 'No AI provider is set for that model. Pick one in Pecking Order.' })
     }
     expect(planAll(c, 'claude', [], 9).config).not.toBeNull()
   })

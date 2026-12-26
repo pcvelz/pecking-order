@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { DEFAULT_CONFIG } from './generated/contracts'
-import { isOffered, mergeListing, remember, shortName } from './lib/models'
+import { addExternalModel, isOffered, mergeExternalListing, mergeListing, remember, removeModel, shortName } from './lib/models'
 import type { Config, LocalModel } from './lib/types'
 
 const FILE = 'Kvark-Sparkle-2.1-35B-A3B-IQ4_XS'
@@ -185,5 +185,71 @@ describe('remember', () => {
     })
     expect(Object.keys(config.localModels)).toEqual(['mine'])
     expect(remember(next, [])).toEqual(next)
+  })
+})
+
+describe('the external provider list', () => {
+  const LIST = {
+    data: [
+      { id: 'vendor/model-name', context_length: 131072 },
+      { id: 'other/no-size' },
+      { id: '' },
+      { context_length: 5 },
+    ],
+  }
+
+  test('ids as they stand, the context size when there', () => {
+    expect(mergeExternalListing(LIST)).toEqual([
+      { id: 'vendor/model-name', names: ['vendor/model-name'], context: 131072 },
+      { id: 'other/no-size', names: ['other/no-size'], context: null },
+    ])
+    expect(mergeExternalListing({ data: 'no' })).toEqual([])
+    expect(mergeExternalListing(null)).toEqual([])
+  })
+})
+
+describe('addExternalModel and removeModel', () => {
+  const config = (): Config => ({
+    ...structuredClone(DEFAULT_CONFIG),
+    server: { kind: 'splash', url: 'http://127.0.0.1:18170' },
+    localModels: { qwen4: model('q4') },
+    profiles: {
+      ...structuredClone(DEFAULT_CONFIG.profiles),
+      normal: {
+        ...DEFAULT_CONFIG.profiles.normal,
+        rows: {
+          ...DEFAULT_CONFIG.profiles.normal.rows,
+          haiku: { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx' },
+        },
+      },
+    },
+  })
+
+  test('adds one external model with a short name, on demand, and never overwrites', () => {
+    const c = config()
+    const one = addExternalModel(c, 'vendor/model-name', 131072)
+    expect(one.localModels.model).toEqual({
+      id: 'vendor/model-name',
+      title: 'model',
+      context: 131072,
+      loadsOnDemand: true,
+      nicknames: [],
+      runCommand: null,
+      external: true,
+    })
+    const two = addExternalModel(one, 'vendor/model-name', 0)
+    expect(Object.keys(two.localModels)).toEqual(['qwen4', 'model', 'model-2'])
+    expect(addExternalModel(c, 'other/model-name', 0).localModels.model).toBeTruthy()
+  })
+
+  test('removing a model clears every row that held it, in both profiles', () => {
+    const c = config()
+    c.localModels.modelx = { ...model('x'), external: true }
+    c.profiles.save.rows.haiku = { effort: 'medium', local: 'modelx', lastLocal: 'modelx', external: 'modelx' }
+    const next = removeModel(c, 'modelx')
+    expect(Object.keys(next.localModels)).toEqual(['qwen4'])
+    expect(next.profiles.normal.rows.haiku).toEqual({ effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: null })
+    expect(next.profiles.save.rows.haiku).toEqual({ effort: 'medium', local: null, lastLocal: null, external: null })
+    expect(c.profiles.save.rows.haiku.local).toBe('modelx') // nothing changed in place
   })
 })

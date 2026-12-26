@@ -10,24 +10,35 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `profiles.<name>.onlyLowerModels`: a subagent must use a lower model than its caller (haiku, sonnet, opus, fable).
 - `profiles.<name>.blockForks`: forks are blocked.
 - `profiles.<name>.rows.<family>`: one row each for `haiku`, `sonnet`, `opus` and `fable`.
-- `rows.<family>.effort`: highest effort allowed: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Kept while `local` is set.
+- `rows.<family>.effort`: highest effort allowed: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Kept while `local` or `external` is set.
 - `rows.<family>.local`: key in `localModels` this family runs on, or null for Claude.
 - `rows.<family>.lastLocal`: the local model last picked on this row; turning Save on puts it back in `local`.
+- `rows.<family>.external`: key in `localModels` this family runs on at the external provider, or null. Absent means null. Kept while set: the local choice stays greyed.
 - `allAgentsAt`: time of the last `all agents on ...` phrase in milliseconds since 1970, or null.
 - `server.kind`: `none`, `splash` or `llamacpp`. With `none` every `local` value is ignored but kept.
 - `server.url`: address of the local server.
-- `localModels.<key>`: one entry per local model; the key is what `local` and `lastLocal` hold. A model cannot be called claude, save or normal.
-- `localModels.<key>.id`: the model name sent to the server.
+- `external.url`: address of the external provider; empty means switched off. Every `external` row value is then ignored but kept.
+- `external.keyFile`: the provider's key file, which may start with `~/`; null means `external.key` beside the config file.
+- `localModels.<key>`: one entry per model, local or external; the key is what `local`, `lastLocal` and `external` hold. A model cannot be called claude, save or normal.
+- `localModels.<key>.id`: the model name sent to the server or the provider.
 - `localModels.<key>.title`: the short name shown to you.
 - `localModels.<key>.context`: context size of the model in tokens, or 0 when unknown.
 - `localModels.<key>.loadsOnDemand`: the server can load the model although it does not list it; skips the "not offered" check.
 - `localModels.<key>.nicknames`: extra names the session switch accepts for this model.
 - `localModels.<key>.runCommand`: replaces the built-in command, with `{task}` and `{model}` filled in; null for the built-in one.
+- `localModels.<key>.external`: true for a model of the external provider. Optional.
+- `localModels.<key>.onlyIn`: folders the model may run in, with everything below them; `~/` is the home folder. Absent: everywhere, empty: nowhere. Optional.
 - `extraPhrases.on`: your own whole phrases that switch a session to a model, as `"phrase": "<key in localModels>"`.
 - `extraPhrases.off`: your own whole phrases that work like `agents on claude`.
-- `keepOnClaude`: agent types that are never sent to a local model, for example agents that need a browser. Optional.
+- `keepOnClaude`: agent types that are never sent to a local or external model, for example agents that need a browser. Optional.
 - `wrapperAgents`: agent types that run on Haiku only to start another program, for example one that asks another provider.
   They stay on Claude, also start from a Haiku session (not from a Haiku subagent), and a typed effort does not apply to them. Haiku's own limits do. Optional.
+
+## The external provider's key
+
+The key is never in this file. The menu writes it to `external.key` beside the config, on macOS and Linux readable by the
+user only (0600), or it is read from `external.keyFile` when one is set. The menu never shows the key, and a run reads it
+through a helper command, so it never lands in a run's folder either.
 
 ## Writing the file
 
@@ -48,9 +59,11 @@ either, or to `default-config.json` or `labels.json`, run `npm run sync`.
 Placeholders in messages:
 
 - `{family}`: the model the call is for: Haiku, Sonnet, Opus or Fable.
-- `{model}`: the title of the local model.
+- `{model}`: the title of the local or external model.
 - `{server}`: Splash or llama.cpp.
 - `{url}`: the address of the local server.
+- `{host}`: the provider's address by its host (`externalRoute`).
+- `{reason}`: what keeps the external provider from being used (`externalNotReady`).
 - `{caller}`: the model of the caller: Haiku, Sonnet, Opus or Fable.
 - `{asked}`: the effort the call has, in lower case.
 - `{max}`: the effort the call may use (`effortTooHigh`) or must use (`typedEffort`), in lower case.

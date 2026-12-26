@@ -17,12 +17,14 @@ type World = {
   listed?: string[] | 'refused'
   listedContext?: number
   rules?: Rule[] | null // null: Claude Code does not hand them out
+  there?: string[] // files that exist
 }
 
 // A fake `$`: env, server, session, rules and tools answer from `world`, writes are recorded.
 function fake(world: World = {}) {
   const files: Record<string, string> = {}
   const envWrites: unknown[] = []
+  const asked: string[] = []
   const env: Record<string, string> = world.env ?? { HOME: '/home/a b', CLAUDE_CODE_EXECPATH: PROGRAM }
   const $ = {
     env: {
@@ -30,7 +32,8 @@ function fake(world: World = {}) {
       set: async (...args: unknown[]) => void envWrites.push(args),
     },
     http: {
-      fetch: async () => {
+      fetch: async (url: string) => {
+        asked.push(url)
         if (world.listed === 'refused') throw new Error('refused')
         const data = (world.listed ?? [ID]).map((id) => ({ id, max_model_len: world.listedContext }))
         return { status: 200, ok: true, headers: {}, text: JSON.stringify({ data }) }
@@ -38,6 +41,11 @@ function fake(world: World = {}) {
     },
     fs: {
       write: async (path: string, text: string) => void (files[path] = text),
+      exists: async (path: string) => (world.there ?? []).includes(path),
+      read: async (path: string) => {
+        if (!(path in files)) throw new Error(`ENOENT ${path}`)
+        return files[path]
+      },
     },
     session: { info: async () => ({ platform: world.platform ?? 'linux' }) },
     state: {
@@ -48,7 +56,7 @@ function fake(world: World = {}) {
     },
     tool: { list: async () => (world.tools ?? ['Bash', 'Read']).map((name) => ({ name })) },
   }
-  return { $: $ as any, files, envWrites }
+  return { $: $ as any, files, envWrites, asked }
 }
 
 const model = (over: Partial<LocalModel> = {}): LocalModel => ({
@@ -116,7 +124,15 @@ describe('the built-in command', () => {
     expect(paths(f)[0]).toBe(`/cfg/pecking-order/runs/${result.resume}/settings.json`)
   })
 
-  test('without CLAUDE_CODE_EXECPATH the shell of the tool looks it up; no type, no --agent', async () => {
+  test('without CLAUDE_CODE_EXECPATH it takes the usual place, as a real path', async () => {
+    const mac = await command(fake({ env: { HOME: '/home/a' }, there: ['/home/a/.local/bin/claude'] }))
+    expect(mac.command.startsWith('"/home/a/.local/bin/claude" -p "Read ')).toBe(true)
+    const env = { USERPROFILE: 'C:\\h' }
+    const windows = await command(fake({ env, platform: 'windows', there: ['C:\\h/.local/bin/claude.exe'] }))
+    expect(windows.command.startsWith('"C:/h/.local/bin/claude.exe" -p "Read ')).toBe(true)
+  })
+
+  test('in neither place, the shell of the tool looks it up; no type, no --agent', async () => {
     const f = fake({ env: { HOME: '/home/a' } })
     const result = await command(f, { agentType: null })
     expect(result.command.startsWith('"${CLAUDE_CODE_EXECPATH:-claude}" -p "Read /home/a/')).toBe(true)
@@ -158,6 +174,7 @@ describe('the built-in command', () => {
     await command(f)
     expect(settings(f)).toEqual({
       env: {
+        PECKING_ORDER_RUN: '1',
         ANTHROPIC_BASE_URL: URL_,
         ANTHROPIC_AUTH_TOKEN: 'local',
         ANTHROPIC_API_KEY: '',
@@ -371,5 +388,149 @@ describe('runCommand', () => {
     const f = fake({ env: { HOME: "/h/a'b" } })
     const result = await command(f, run(`sh -c "cat '{task}'"`))
     expect(result.command).toContain(`cat '/h/a'b/`)
+  })
+})
+
+describe('an external model', () => {
+  const EXT_URL = 'https://provider.test/api/v1'
+  const KEY = '/home/a b/.claude/pecking-order/external.key'
+  const EXT_ID = 'vendor/model-name'
+
+  const extModel = (over: Partial<LocalModel> = {}): LocalModel => ({
+    ...model({ id: EXT_ID, title: 'Model X', context: 131072 }),
+    external: true,
+    ...over,
+  })
+
+  const extConfig = (modelOver: Partial<LocalModel> = {}, external: { url?: string; keyFile?: string | null } = {}): Config => ({
+    ...DEFAULT_CONFIG,
+    external: { url: EXT_URL, keyFile: null, ...external },
+    localModels: { modelx: extModel(modelOver) },
+  })
+
+  const extInput = (over: Partial<LocalInput> = {}): LocalInput => ({
+    config: extConfig(),
+    model: 'modelx',
+    prompt: 'Count the files.',
+    agentType: null,
+    mode: 'default',
+    cwd: '/work',
+    ...over,
+  })
+
+  const withKey = (f: ReturnType<typeof fake>, content = 'secret-key') => void (f.files[KEY] = content)
+
+  async function extCommand(f: ReturnType<typeof fake>, over: Partial<LocalInput> = {}) {
+    const result = await prepareLocal(f.$, extInput(over))
+    if (result.kind !== 'command') throw new Error(`no command: ${result.kind}`)
+    return result
+  }
+
+  test('settings.json holds the helper and no key; the address without /v1; no Claude key', async () => {
+    const f = fake()
+    withKey(f)
+    const result = await extCommand(f)
+    const text = f.files[file(f, 'settings.json')]!
+    const parsed = settings(f)
+    expect(parsed.apiKeyHelper).toBe(`cat "${KEY}"`)
+    expect(parsed.env.PECKING_ORDER_RUN).toBe('1')
+    expect(parsed.env.ANTHROPIC_BASE_URL).toBe('https://provider.test/api')
+    expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('')
+    expect(parsed.env.ANTHROPIC_API_KEY).toBe('')
+    expect(parsed.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(EXT_ID)
+    expect(parsed.env.ANTHROPIC_CUSTOM_HEADERS).toBe('')
+    expect(parsed.env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS).toBe('1')
+    expect(parsed.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('131072')
+    // the long waits are the local run's own; a provider answers or the run fails
+    expect(parsed.env).not.toHaveProperty('API_TIMEOUT_MS')
+    expect(parsed.env).not.toHaveProperty('CLAUDE_STREAM_IDLE_TIMEOUT_MS')
+    // the key never reaches a file, the command or the paid session
+    expect(text).not.toContain('secret-key')
+    expect(result.command).not.toContain('secret-key')
+    expect(f.envWrites).toEqual([])
+    expect(result.command).toContain(`--model "${EXT_ID}"`)
+  })
+
+  test('the provider is never asked anything; without an exec path the shell looks claude up', async () => {
+    const f = fake({ env: { HOME: '/home/a' } })
+    f.files['/home/a/.claude/pecking-order/external.key'] = 'secret-key'
+    const result = await extCommand(f)
+    expect(result.command.startsWith('"${CLAUDE_CODE_EXECPATH:-claude}" -p "Read /home/a/')).toBe(true)
+    expect(f.asked).toEqual([])
+  })
+
+  test('blocked without a key file, with an empty or white-space-only one, with a plain http address', async () => {
+    // no key file: nothing is written
+    const none = fake()
+    expect(await prepareLocal(none.$, extInput())).toEqual({ kind: 'notReady', address: true, key: false })
+    expect(paths(none)).toEqual([])
+    // an empty key file counts as missing
+    const empty = fake()
+    withKey(empty, '')
+    expect(await prepareLocal(empty.$, extInput())).toEqual({ kind: 'notReady', address: true, key: false })
+    // and so does one with only white space
+    const blank = fake()
+    withKey(blank, '\n  \n')
+    expect(await prepareLocal(blank.$, extInput())).toEqual({ kind: 'notReady', address: true, key: false })
+    // a key with a line break is fine: the shell command trims nothing away
+    const lined = fake()
+    withKey(lined, 'test-key\n')
+    expect((await extCommand(lined)).command).toContain('--model')
+    // http somewhere off this machine is refused, and says the address is the problem
+    const http = fake()
+    withKey(http)
+    expect(await prepareLocal(http.$, extInput({ config: extConfig({}, { url: 'http://provider.test' }) }))).toEqual({
+      kind: 'notReady',
+      address: false,
+      key: true,
+    })
+    // both wrong: both are named
+    const both = fake()
+    expect(await prepareLocal(both.$, extInput({ config: extConfig({}, { url: 'http://provider.test' }) }))).toEqual({
+      kind: 'notReady',
+      address: false,
+      key: false,
+    })
+  })
+
+  test('http on this machine is allowed', async () => {
+    const f = fake()
+    withKey(f)
+    await extCommand(f, { config: extConfig({}, { url: 'http://localhost:8080/v1' }) })
+    expect(settings(f).env.ANTHROPIC_BASE_URL).toBe('http://localhost:8080')
+  })
+
+  test('a key file set by hand is used; ~/ is the home folder', async () => {
+    const f = fake({ env: { HOME: '/home/a', CLAUDE_CODE_EXECPATH: PROGRAM } })
+    f.files['/home/a/keys/provider'] = 'secret-key'
+    await extCommand(f, { config: extConfig({}, { keyFile: '~/keys/provider' }) })
+    expect(settings(f).apiKeyHelper).toBe('cat "/home/a/keys/provider"')
+  })
+
+  test('on Windows the helper is type with backslashes, whatever the shell', async () => {
+    for (const tools of [['PowerShell'], ['Bash', 'PowerShell']]) {
+      const f = fake({ env: { USERPROFILE: 'C:\\h', CLAUDE_CODE_EXECPATH: 'C:\\c\\claude.exe' }, platform: 'windows', tools })
+      f.files['C:/h/.claude/pecking-order/external.key'] = 'secret-key'
+      await extCommand(f)
+      expect(settings(f).apiKeyHelper).toBe('type "C:\\h\\.claude\\pecking-order\\external.key"')
+    }
+  })
+
+  test('a key path with a quote or control character is refused', async () => {
+    const f = fake()
+    await expect(prepareLocal(f.$, extInput({ config: extConfig({}, { keyFile: '/k/ey" file' }) }))).rejects.toThrow('refused')
+    await expect(prepareLocal(f.$, extInput({ config: extConfig({}, { keyFile: '/k/ey\nfile' }) }))).rejects.toThrow('refused')
+    expect(paths(f)).toEqual([])
+  })
+
+  test('a model with a runCommand keeps using it, and the address and key still count', async () => {
+    const f = fake()
+    const own = extInput({ config: extConfig({ runCommand: 'mytool --task "{task}" --model {model}' }) })
+    // the provider is not ready: blocked, like a local server that is down
+    expect(await prepareLocal(f.$, own)).toEqual({ kind: 'notReady', address: true, key: false })
+    withKey(f)
+    const result = await command(f, own)
+    expect(result.resume).toBe('')
+    expect(result.command).toBe(`mytool --task "${file(f, 'task.md')}" --model ${EXT_ID}`)
   })
 })

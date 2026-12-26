@@ -4,8 +4,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { DEFAULT_CONFIG } from '../../mod/hooks/generated/contracts.ts'
-import { parseConfig } from '../../mod/hooks/lib/config.ts'
-import { isOffered, mergeListing, type Offered } from '../../mod/hooks/lib/models.ts'
+import { externalOn, parseConfig } from '../../mod/hooks/lib/config.ts'
+import { externalBase } from '../../mod/hooks/lib/local-run.ts'
+import { isOffered, mergeExternalListing, mergeListing, type Offered } from '../../mod/hooks/lib/models.ts'
 import { listOffered } from '../../mod/hooks/lib/server.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 
@@ -13,6 +14,9 @@ import type { Config } from '../../mod/hooks/lib/types.ts'
 export class Conflict extends Error {}
 
 export type Records = { activity: unknown[]; usage: unknown; gate: unknown }
+
+/** Whether the external provider's key file is there; the page never reads the key. */
+export type KeyState = 'missing' | 'empty' | 'present'
 
 export interface Backend {
   /** '' when there is no config file. */
@@ -23,11 +27,19 @@ export interface Backend {
   readRecords(): Promise<Records>
   /** Resolves to the function that stops listening. */
   onConfigChanged(listener: () => void): Promise<() => void>
-  /** Makes the panel as tall as its content. */
-  fit(height: number): void
+  /** Makes the panel fit its content: width first, then height. */
+  fit(width: number, height: number): void
   /** Puts the panel away; the icon stays. */
   hide(): void
   quit(): void
+  /** Writes the provider's key to external.key in the data folder; the page never reads it. */
+  setExternalKey(key: string): Promise<void>
+  /** Deletes external.key in the data folder: another host got the address. */
+  forgetExternalKey(): Promise<void>
+  /** Whether the key file (the given one, or external.key) is there and not empty. */
+  externalKeyState(keyFile: string | null): Promise<KeyState>
+  /** Asks the provider for its model list, the key in both headers; never follows a redirect. */
+  externalModels(url: string, keyFile: string | null): Promise<unknown>
 }
 
 export const tauriBackend: Backend = {
@@ -43,9 +55,13 @@ export const tauriBackend: Backend = {
   getJson: (url, timeoutMs) => invoke('get_json', { url, timeoutMs }),
   readRecords: () => invoke<Records>('read_records'),
   onConfigChanged: (listener) => listen('config-changed', listener),
-  fit: (height) => void invoke('fit', { height }),
+  fit: (width, height) => void invoke('fit', { width, height }),
   hide: () => void invoke('hide'),
   quit: () => void invoke('quit'),
+  setExternalKey: (key) => invoke('set_external_key', { key }),
+  forgetExternalKey: () => invoke('forget_external_key'),
+  externalKeyState: (keyFile) => invoke<KeyState>('external_key_state', { keyFile }),
+  externalModels: (url, keyFile) => invoke('external_models', { url, keyFile }),
 }
 
 /** The config a text stands for; null when it is broken. */
@@ -129,9 +145,17 @@ export async function askServer(backend: Backend, config: Config): Promise<Offer
 }
 
 /** The keys of config.localModels that can be asked for. */
-export function offeredKeys(config: Config, listed: Offered[] | null): string[] {
-  if (listed === null) return []
+export function offeredKeys(config: Config, listed: Offered[] | null, externalUsable = externalOn(config)): string[] {
   return Object.entries(config.localModels)
-    .filter(([, model]) => model.loadsOnDemand || isOffered(model, listed))
+    .filter(([, model]) =>
+      model.external === true ? externalUsable : listed !== null && (model.loadsOnDemand || isOffered(model, listed)),
+    )
     .map(([key]) => key)
+}
+
+/** The address the way the gate sends it, for the shell's question for the list. */
+export const externalListUrl = (config: Config): string | null => {
+  const url = config.external?.url ?? ''
+  if (!externalOn(config)) return null
+  return `${externalBase(url)}/v1/models`
 }

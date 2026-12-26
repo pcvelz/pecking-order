@@ -9,7 +9,8 @@ export const NOTICES = {
   statusClaude: 'Subagents: Claude only (this session). Type "agents on <model>" to switch.',
   ambiguous: 'That name matches more than one model: {models}. Nothing changed.',
   unclear: 'Not switched. To switch, write it as: agents on <name>',
-  noProvider: 'No local AI provider is set. Pick one in Pecking Order.',
+  noProvider: 'No AI provider is set for that model. Pick one in Pecking Order.',
+  folderLift: '{model} normally does not run in this folder. Allowed for this session, because you typed it.',
   allNotTyped: '"all agents on ..." only counts when you type it yourself. Nothing changed.',
   savedLocal: 'Saved for every session: all subagents go to {model}.',
   savedClaude: 'Saved for every session: local subagents are off.',
@@ -45,12 +46,34 @@ export const titleOf = (config: Config, model: string): string =>
 
 // The block text for a call that goes to a local model. Never an allow.
 export function localDeny(route: { via: 'switch' | 'row'; model: string }, result: LocalResult, config: Config, family: Family): string {
-  const { kind, url } = config.server
   const vars = {
     family: FAMILY_LABEL[family],
     model: titleOf(config, route.model),
-    server: kind === 'none' ? '' : SERVER_LABEL[kind], // no call is routed without a provider
-    url,
+    server: config.server.kind === 'none' ? '' : SERVER_LABEL[config.server.kind], // no local call is routed without a provider
+    url: config.server.url,
+  }
+  if (config.localModels[route.model]?.external === true) {
+    switch (result.kind) {
+      case 'command':
+        return render(route.via === 'switch' ? 'sessionSwitch' : 'externalRoute', {
+          ...vars,
+          host: hostOf(config.external?.url ?? ''),
+          tool: result.tool,
+          command: result.command,
+          resume: result.resume,
+        })
+      case 'notReady': {
+        const reason = [
+          !result.address && 'the address must be https, or http on this machine',
+          !result.key && 'the key file is missing or empty',
+        ]
+          .filter(Boolean)
+          .join(' and ')
+        return render('externalNotReady', { ...vars, reason })
+      }
+      default:
+        return render('gateFailed')
+    }
   }
   switch (result.kind) {
     case 'command':
@@ -66,6 +89,15 @@ export function localDeny(route: { via: 'switch' | 'row'; model: string }, resul
       return render('modelMissing', vars)
     default:
       return render('gateFailed')
+  }
+}
+
+// The provider named by its host: what the run is told, and what a failure is about.
+export function hostOf(url: string): string {
+  try {
+    return new URL(url.trim().replace(/\/+$/, '').replace(/\/v1$/, '')).host
+  } catch {
+    return url
   }
 }
 

@@ -25,6 +25,7 @@
   },
   "allAgentsAt": null,
   "server": { "kind": "none", "url": "" },
+  "external": { "url": "", "keyFile": null },
   "localModels": {},
   "extraPhrases": { "on": {}, "off": [] }
 }

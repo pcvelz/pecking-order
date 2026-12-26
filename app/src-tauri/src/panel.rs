@@ -22,6 +22,8 @@ const SAME_CLICK: Duration = Duration::from_millis(250);
 #[derive(Default)]
 pub struct Panel {
     closed: Mutex<Option<Instant>>,
+    /// The size last asked for, as the window lags behind it, on Linux by a lot.
+    size: Mutex<(f64, f64)>,
     /// The icon rect, which macOS and Windows report and Linux does not.
     #[cfg(not(target_os = "linux"))]
     icon: Mutex<Option<Rect>>,
@@ -111,10 +113,11 @@ fn move_to(window: &WebviewWindow, (x, y): (f64, f64), scale: f64) {
 
 /// The anchor is unknown: no remembered click on Linux, no icon rect on
 /// Windows while the icon is tucked away.
-fn move_to_corner(window: &WebviewWindow, height: f64) {
+fn move_to_corner(window: &WebviewWindow) {
     let Ok(Some(screen)) = window.primary_monitor() else { return };
     let scale = screen.scale_factor();
-    move_to(window, corner(free_area(&screen), (WIDTH * scale, height * scale), GAP * scale, cfg!(windows)), scale);
+    let (width, height) = *window.state::<Panel>().size.lock().unwrap();
+    move_to(window, corner(free_area(&screen), (width * scale, height * scale), GAP * scale, cfg!(windows)), scale);
 }
 
 /// The screen without its bars.
@@ -133,9 +136,10 @@ fn off_the_bars((x, y): (f64, f64), panel_height: f64, free: Area, gap: f64) -> 
     (x, y.min(free.y + free.h - panel_height - gap).max(free.y + gap))
 }
 
-fn move_to_icon(window: &WebviewWindow, height: f64) {
+fn move_to_icon(window: &WebviewWindow) {
     let panel = window.state::<Panel>();
-    let Some(anchor) = anchor(&panel) else { return move_to_corner(window, height) };
+    let Some(anchor) = anchor(&panel) else { return move_to_corner(window) };
+    let (width, height) = *panel.size.lock().unwrap();
     let centre = (anchor.x + anchor.w / 2.0, anchor.y + anchor.h / 2.0);
     let monitors = window.available_monitors().unwrap_or_default();
     let Some((screen, free, scale)) = monitors
@@ -147,18 +151,24 @@ fn move_to_icon(window: &WebviewWindow, height: f64) {
         })
         .find(|(one, ..)| centre.0 >= one.x && centre.0 < one.x + one.w && centre.1 >= one.y && centre.1 < one.y + one.h)
     else {
-        return move_to_corner(window, height);
+        return move_to_corner(window);
     };
-    let mut at = place(anchor, (WIDTH * scale, height * scale), screen, GAP * scale);
+    let mut at = place(anchor, (width * scale, height * scale), screen, GAP * scale);
     if cfg!(target_os = "linux") {
         at = off_the_bars(at, height * scale, free, GAP * scale);
     }
     move_to(window, at, scale);
 }
 
-fn height_of(window: &WebviewWindow) -> f64 {
-    let scale = window.scale_factor().unwrap_or(1.0);
-    window.inner_size().map_or(440.0, |size| size.height as f64 / scale)
+/// True when the asked size differs enough to act on. The window can report a
+/// size from before the last change; that is not what the panel goes by.
+fn another_size((asked_w, asked_h): (f64, f64), (w, h): (f64, f64)) -> bool {
+    (asked_w - w).abs() >= 1.0 || (asked_h - h).abs() >= 1.0
+}
+
+/// The page asks for what its content needs; the panel never leaves these.
+fn clamped(width: f64, height: f64) -> (f64, f64) {
+    (width.clamp(WIDTH, 1200.0), height.clamp(120.0, 900.0))
 }
 
 fn open(app: &AppHandle) {
@@ -167,7 +177,7 @@ fn open(app: &AppHandle) {
     if let Some(Ok(Some(rect))) = app.tray_by_id(TRAY).map(|tray| tray.rect()) {
         *app.state::<Panel>().icon.lock().unwrap() = Some(rect);
     }
-    move_to_icon(&window, height_of(&window));
+    move_to_icon(&window);
     let _ = window.show();
     let _ = window.set_focus();
 }
@@ -188,19 +198,24 @@ fn toggle(app: &AppHandle) {
     }
 }
 
-/// The page says how tall it is; the panel is never taller than its content.
+/// The page says how wide and how tall it is; the panel follows its content.
+/// The size last asked for is what placement goes by: the window lags behind it.
 #[tauri::command]
-pub fn fit(window: WebviewWindow, height: f64) {
-    let height = height.clamp(120.0, 900.0);
-    if (height - height_of(&window)).abs() < 1.0 {
+pub fn fit(window: WebviewWindow, width: f64, height: f64) {
+    let (width, height) = clamped(width, height);
+    let panel = window.state::<Panel>();
+    let mut asked = panel.size.lock().unwrap();
+    if !another_size(*asked, (width, height)) {
         return;
     }
-    set_height(&window, height);
-    move_to_icon(&window, height);
+    *asked = (width, height);
+    drop(asked);
+    set_size(&window, width, height);
+    move_to_icon(&window);
 }
 
-fn set_height(window: &WebviewWindow, height: f64) {
-    let size = LogicalSize::new(WIDTH, height);
+fn set_size(window: &WebviewWindow, width: f64, height: f64) {
+    let size = LogicalSize::new(width, height);
     // GTK only sizes a window that may be resized, so there the limits keep it fixed.
     if cfg!(target_os = "linux") {
         let _ = window.set_min_size(None::<LogicalSize<f64>>);
@@ -249,6 +264,9 @@ fn perches(size: u32) -> Vec<u8> {
 
 pub fn build(app: &mut App) -> tauri::Result<()> {
     app.manage(Panel::default());
+    // The starting size is the window's own in tauri.conf.json; from here on
+    // the page's fit commands are what the panel believes.
+    *app.state::<Panel>().size.lock().unwrap() = (WIDTH, 440.0);
     // An icon in the menu bar only: no icon in the Dock.
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -397,5 +415,28 @@ mod tests {
         assert_eq!(pixels.len(), 36 * 36 * 4);
         let inked = pixels.chunks(4).filter(|pixel| pixel[3] > 200).count();
         assert!(inked > 200, "only {inked} pixels");
+    }
+
+    #[test]
+    fn the_asked_size_is_clamped() {
+        assert_eq!(clamped(372.0, 440.0), (372.0, 440.0));
+        assert_eq!(clamped(100.0, 50.0), (372.0, 120.0));
+        assert_eq!(clamped(4000.0, 4000.0), (1200.0, 900.0));
+    }
+
+    #[test]
+    fn a_quick_sequence_ends_at_the_last_asked_size() {
+        // the window lags, on Linux by a lot: 490 -> 643 -> 490 in quick
+        // succession must not stop at the middle one
+        let mut asked = (372.0, 440.0);
+        for next in [(372.0, 490.0), (372.0, 643.0), (372.0, 490.0)] {
+            if another_size(asked, next) {
+                asked = next;
+            }
+        }
+        assert_eq!(asked, (372.0, 490.0));
+        // and nothing happens when the size did not really change
+        assert!(!another_size(asked, (372.4, 490.4)));
+        assert!(another_size(asked, (373.0, 490.0)));
     }
 }

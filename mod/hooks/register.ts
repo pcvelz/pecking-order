@@ -105,8 +105,15 @@ export const register: Register = on => {
         sent = titleOf(config, decision.model)
       }
     }
-    // A run handed to a local model is noted as sent to it; a block keeps its first line.
-    await note($, { family, effort, verdict, text: sent === null ? firstLine(deny) : `Sent to ${sent}.` })
+    // A run handed to a model is noted as sent to it; a block keeps its first line.
+    // The folder rule kept the row's first choice out: the greyed box says why.
+    const text =
+      sent === null
+        ? firstLine(deny)
+        : decision.verdict === 'local' && decision.skipped !== undefined
+          ? `${titleOf(config, decision.skipped)} does not run in this folder. Sent to ${sent}.`
+          : `Sent to ${sent}.`
+    await note($, { family, effort, verdict, text })
     return { deny }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: render('gateFailed') }))
 

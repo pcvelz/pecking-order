@@ -1,8 +1,8 @@
 import { FAMILY_LABEL } from '../generated/contracts'
 import type { Config, Effort, Family, MessageKey } from './types'
-import { EFFORTS, FAMILIES } from './config'
+import { EFFORTS, FAMILIES, anyProvider, externalOn, mayRunHere, modelRoutable, type Here } from './config'
 
-export type SessionSwitch = { target: string; at: number } | null // target: a localModels key, or 'claude'
+export type SessionSwitch = { target: string; at: number; lift?: boolean } | null // target: a localModels key, or 'claude'
 export type Typed = { fork: boolean; families: Family[]; effort: Effort | null }
 export type Call = {
   via: 'agent' | 'spawn'
@@ -17,7 +17,7 @@ export type Call = {
 export type Decision =
   | { verdict: 'allow'; rule: string }
   | { verdict: 'block'; message: MessageKey; vars: Record<string, string> }
-  | { verdict: 'local'; via: 'switch' | 'row'; model: string }
+  | { verdict: 'local'; via: 'switch' | 'row'; model: string; skipped?: string }
 
 export function familyOf(model: string | null | undefined): Family | null {
   const name = (model ?? '').toLowerCase()
@@ -31,7 +31,9 @@ export function effortOf(value: unknown): Effort | null {
   return level !== undefined && level !== 'none' && EFFORTS.includes(level) ? level : null
 }
 
-// Local only when both say so: a paid session must not slip through here.
+// Local only when both say so: a paid session behind a company gateway
+// points at the company's own host and must not slip through here. A session
+// one of our own runs started says so with PECKING_ORDER_RUN in its env.
 export function isLocalSession(model: string, baseUrl: string | undefined): boolean {
   if (familyOf(model) !== null || !baseUrl) return false
   try {
@@ -42,10 +44,21 @@ export function isLocalSession(model: string, baseUrl: string | undefined): bool
   }
 }
 
-// The switch counts unless an "all agents on" phrase came after it, or there is no local provider.
+// One of our own runs: it marked itself, so a Claude-named model at a
+// foreign host (an external provider) is not limited and not routed again.
+export function isOurRun($: { env: { get(name: string): Promise<string | undefined> } }): Promise<boolean> {
+  return $.env.get('PECKING_ORDER_RUN').then((value) => value === '1')
+}
+
+// The switch counts unless an "all agents on" phrase came after it, or the
+// target's provider is not there. A typed switch also lifts a folder rule:
+// it is the person deciding, for this session.
 export function activeSwitch(sw: SessionSwitch, config: Config): string | null {
-  if (config.server.kind === 'none') return null
-  return sw !== null && (config.allAgentsAt === null || sw.at >= config.allAgentsAt) ? sw.target : null
+  if (sw === null) return null
+  if (config.allAgentsAt !== null && sw.at < config.allAgentsAt) return null
+  const target = sw.target
+  if (target === 'claude') return anyProvider(config) ? target : null
+  return modelRoutable(config, target) ? target : null
 }
 
 const rank = (family: Family) => FAMILIES.indexOf(family)
@@ -53,7 +66,8 @@ const block = (message: MessageKey, vars: Record<string, string> = {}): Decision
 const allow = (rule: string): Decision => ({ verdict: 'allow', rule })
 
 // The rules in the order of the design: the first that matches decides.
-export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed): Decision {
+// `here` is where the session runs: the folder rule is checked against it.
+export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed, here: Here | null = null): Decision {
   // 1. The session itself runs a local model.
   if (call.callerIsLocal) return allow('localSession')
 
@@ -79,13 +93,37 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   // Agent types that stay on Claude skip the switch and the row.
   const kept = wrapper || listed(config.keepOnClaude)
 
-  // 3. The session switch.
-  if (!kept && target !== null && target !== 'claude' && !named) return { verdict: 'local', via: 'switch', model: target }
+  // 3. The session switch. The person's own typing lifts the folder rule; a
+  //    switch from a claude -p run (an agent can start one) does not.
+  if (!kept && target !== null && target !== 'claude' && !named) {
+    const lift = sw?.lift !== false
+    if (lift || mayRunHere(config.localModels[target]!, here)) {
+      return { verdict: 'local', via: 'switch', model: target }
+    }
+  }
 
-  // 4. The row's local model, unless the person asked for this Claude model by name.
+  // 4. The row: the external model first; then the greyed local one; then Claude.
+  //    A choice that is switched off or not allowed in this folder is greyed, not fallen
+  //    back on after a failure: it was the person's own rule. A model the person
+  //    named in the message runs on Claude for that message, within the row's effort.
   const row = profile.rows[family]
-  if (!kept && !named && row.local !== null && target !== 'claude' && config.server.kind !== 'none') {
-    return { verdict: 'local', via: 'row', model: row.local }
+  if (!kept && !named && target !== 'claude') {
+    const ext =
+      row.external !== undefined && row.external !== null && Object.hasOwn(config.localModels, row.external)
+        ? config.localModels[row.external]!
+        : null
+    const extApplies = ext !== null && ext.external === true && externalOn(config)
+    if (extApplies && mayRunHere(ext!, here)) {
+      return { verdict: 'local', via: 'row', model: row.external! }
+    }
+    if (row.local !== null && modelRoutable(config, row.local)) {
+      const local = Object.hasOwn(config.localModels, row.local) ? config.localModels[row.local]! : null
+      if (local === null || mayRunHere(local, here)) {
+        // The folder rule kept the external model out: the greyed box says why in the activity.
+        const skipped = extApplies && local !== null && !mayRunHere(ext!, here) ? row.external! : undefined
+        return { verdict: 'local', via: 'row', model: row.local, ...(skipped !== undefined ? { skipped } : {}) }
+      }
+    }
   }
 
   // 5. Lower models only. Nothing is known to be lower than an unknown caller.

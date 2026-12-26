@@ -2,9 +2,11 @@
 import * as React from 'react'
 
 import { DEFAULT_CONFIG, HELP, SERVER_LABEL } from '../../mod/hooks/generated/contracts.ts'
-import { FAMILIES, pickEffort, pickLocal, pickProfile } from '../../mod/hooks/lib/config.ts'
-import { isReserved, type Offered } from '../../mod/hooks/lib/models.ts'
+import { FAMILIES, modelExternal, pickEffort, pickExternal, pickLocal, pickProfile } from '../../mod/hooks/lib/config.ts'
+import { isReserved, removeModel, addExternalModel, type Offered } from '../../mod/hooks/lib/models.ts'
+import { hostOf } from '../../mod/hooks/lib/messages.ts'
 import type { Config, Family, ProfileName, Server } from '../../mod/hooks/lib/types.ts'
+import type { ExternalState } from './App.tsx'
 import { Recent } from './ActivityTab.tsx'
 import { offeredKeys, type Outcome, type Plan } from './api.ts'
 import { cn } from './lib/utils'
@@ -103,37 +105,80 @@ function Address({ url, onChange }: { url: string; onChange: (url: string) => vo
   )
 }
 
+/** One of the two provider buttons; the dot says whether it can be used. */
+function ProviderButton({
+  label,
+  help,
+  dot,
+  open,
+  onClick,
+}: {
+  label: string
+  help: string
+  dot: 'ok' | 'warn' | 'idle'
+  open: boolean
+  onClick: () => void
+}) {
+  return (
+    <HoverTip content={help}>
+      <button
+        type="button"
+        tabIndex={0}
+        aria-pressed={open}
+        onClick={onClick}
+        className={cn(
+          'flex h-6 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-semibold',
+          open ? 'border-fg-1 bg-fg-1 text-bg' : 'border-border bg-surface text-fg-2 hover:text-fg-1',
+        )}
+      >
+        <span aria-hidden="true" className={cn('h-2 w-2 rounded-full', dot === 'ok' ? 'bg-ok' : dot === 'warn' ? 'bg-warn' : 'bg-fg-3')} />
+        {label}
+      </button>
+    </HoverTip>
+  )
+}
+
 export function LimitsTab({
   config,
   server,
+  external,
   usage,
   gate,
   activity,
   now,
   apply,
+  onExternalKey,
+  onForgetExternalKey,
   onActivity,
   onQuit,
 }: {
   config: Config
   server: ServerState
+  external: ExternalState
   usage: Usage | null
   gate: Gate | null
   activity: unknown[]
   now: number
   apply: (plan: Plan) => Promise<Outcome>
+  onExternalKey: (key: string) => void
+  onForgetExternalKey: () => Promise<void>
   onActivity: () => void
   onQuit: () => void
 }) {
   const [dialog, setDialog] = React.useState<Family[] | null>(null)
   const [renameNotice, setRenameNotice] = React.useState<string | null>(null)
   const [showAddress, setShowAddress] = React.useState(false)
+  const [open, setOpen] = React.useState<'local' | 'external' | null>(null)
   const saveButton = React.useRef<HTMLButtonElement>(null)
   const profile = config.profiles[config.profile]
   const kind = config.server.kind
   // Down: nothing is offered. Still asking: nothing is greyed yet.
-  const offered = server.status === 'asking' ? null : offeredKeys(config, server.listed)
+  const offered = server.status === 'asking' ? null : offeredKeys(config, server.listed, external.usable)
   const seen = gate !== null && now - gate.seenAt < SEEN_RECENTLY
   const addressOpen = showAddress || server.status === 'down'
+  const externalModels = Object.entries(config.localModels)
+    .filter(([, model]) => model.external === true)
+    .map(([key]) => key)
 
   // The focus goes back to Save once the panel behind the dialog can take it again.
   const wasOpen = React.useRef(false)
@@ -144,11 +189,11 @@ export function LimitsTab({
 
   const toggleSave = async () => {
     if (config.profile === 'save') return void apply((c) => pickProfile(c, 'normal', []).config)
-    if (kind === 'none') return setDialog(['sonnet', 'haiku'])
+    if (kind === 'none' && !external.usable) return setDialog(['sonnet', 'haiku'])
     const listed = await server.answer()
     let missing: Family[] = []
     await apply((c) => {
-      const picked = pickProfile(c, 'save', offeredKeys(c, listed))
+      const picked = pickProfile(c, 'save', offeredKeys(c, listed, external.usable))
       missing = picked.missing
       return missing.length === 0 ? picked.config : null
     })
@@ -162,8 +207,11 @@ export function LimitsTab({
     let missing: Family[] = []
     await apply((c) => {
       let chosen: Config = { ...c, profile: 'save' }
-      for (const family of asked) chosen = pickLocal(chosen, family, choice[family]!)
-      const picked = pickProfile({ ...chosen, profile: c.profile }, 'save', offeredKeys(c, listed))
+      for (const family of asked) {
+        const pick = modelExternal(c, choice[family]!) ? pickExternal : pickLocal
+        chosen = pick(chosen, family, choice[family]!)
+      }
+      const picked = pickProfile({ ...chosen, profile: c.profile }, 'save', offeredKeys(c, listed, external.usable))
       missing = picked.missing
       return missing.length === 0 ? picked.config : null
     })
@@ -191,10 +239,42 @@ export function LimitsTab({
     )
   }
 
+  // Another host than before, or none: the key belongs to the old one, also a key file
+  // named in the settings. It is gone before the new address is there to send it to.
+  const setExternalUrl = async (url: string) => {
+    const next = url.trim()
+    const old = (config.external?.url ?? '').trim()
+    if (next === old) return
+    const moved = old !== '' && hostOf(next) !== hostOf(old)
+    if (moved) await onForgetExternalKey()
+    await apply((c) => ({ ...c, external: { url: next, keyFile: moved ? null : (c.external?.keyFile ?? null) } }))
+  }
+
+  const addModel = (id: string) => {
+    const found = external.listed?.find((one) => one.id === id)
+    void apply((c) => ((c.external?.url ?? '').trim() !== '' ? addExternalModel(c, id, found?.context ?? 0) : null))
+  }
+
+  const dropModel = (key: string) => void apply((c) => removeModel(c, key))
+
   const segment = (selected: boolean) =>
     cn('h-6 rounded-[5px] px-3 font-semibold', selected ? 'bg-fg-1 text-bg' : 'text-fg-2 hover:text-fg-1')
 
   const percent = (value: number | null | undefined) => (value == null ? '-' : `${Math.round(value)}%`)
+
+  const localDot = kind === 'none' ? 'idle' : server.status === 'connected' ? 'ok' : server.status === 'down' ? 'warn' : 'idle'
+  const externalDot =
+    (config.external?.url ?? '').trim() === '' ? 'idle' : external.usable ? 'ok' : 'warn'
+  const problem =
+    external.status === 'badAddress'
+      ? 'The address must be https, or http on this machine.'
+      : external.status === 'noKey'
+        ? 'The key file is missing or empty.'
+        : external.status === 'refused'
+          ? 'The provider refused the key. Check it in Providers, External.'
+          : external.status === 'down'
+            ? 'The provider is not responding.'
+            : null
 
   return (
     <>
@@ -244,8 +324,10 @@ export function LimitsTab({
           <Matrix
             config={config}
             offered={offered}
+            externalReady={external.usable}
             onEffort={(family, effort) => void apply((c) => pickEffort(c, family, effort))}
             onLocal={(family, model) => void apply((c) => pickLocal(c, family, model))}
+            onExternal={(family, model) => void apply((c) => pickExternal(c, family, model))}
             onRename={rename}
           />
           {renameNotice && (
@@ -266,48 +348,131 @@ export function LimitsTab({
 
         <Section>
           <div className="flex items-center gap-2">
-            <label htmlFor="provider" className="flex-1">
-              Local AI provider
-            </label>
-            {server.status !== 'none' && (
-              <button
-                type="button"
-                tabIndex={0}
-                aria-expanded={addressOpen}
-                aria-label={`Server ${STATUS[server.status]}, address`}
-                onClick={() => setShowAddress(!showAddress)}
-                className={cn(
-                  'flex items-center gap-1.5 rounded px-1 text-caption',
-                  server.status === 'connected' ? 'text-ok' : server.status === 'down' ? 'text-warn' : 'text-fg-3',
-                )}
-              >
-                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
-                <span role="status">{STATUS[server.status]}</span>
-              </button>
-            )}
-            <HoverTip content={HELP.provider} align="end">
-              <select id="provider" tabIndex={0} value={kind} onChange={(e) => setKind(e.target.value as Server['kind'])} className={FIELD}>
-                <option value="none">None</option>
-                <option value="splash">{SERVER_LABEL.splash}</option>
-                <option value="llamacpp">{SERVER_LABEL.llamacpp}</option>
-              </select>
-            </HoverTip>
+            <span className="flex-1">Providers</span>
+            <div role="group" aria-label="Providers" className="flex gap-1">
+              <ProviderButton
+                label="Local"
+                help={HELP.provider}
+                dot={localDot}
+                open={open === 'local'}
+                onClick={() => setOpen(open === 'local' ? null : 'local')}
+              />
+              <ProviderButton
+                label="External"
+                help={HELP.externalProvider}
+                dot={externalDot}
+                open={open === 'external'}
+                onClick={() => setOpen(open === 'external' ? null : 'external')}
+              />
+            </div>
           </div>
-          {kind !== 'none' && addressOpen && (
-            // once in use it stays, also when the server answers meanwhile
-            <div className="flex items-center gap-2" onFocus={() => setShowAddress(true)}>
-              <Address url={config.server.url} onChange={(url) => void apply((c) => ({ ...c, server: { ...c.server, url } }))} />
-              <button
-                type="button"
-                tabIndex={0}
-                aria-label="Ask the server again"
-                onClick={server.refresh}
-                className="grid h-6 w-6 shrink-0 place-content-center rounded-md border border-border bg-surface text-fg-2 hover:text-fg-1"
-              >
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M20 11a8 8 0 1 0-.6 4M20 4v7h-7" />
-                </svg>
-              </button>
+
+          {open === 'local' && (
+            <>
+              <div className="flex items-center gap-2">
+                {server.status !== 'none' && (
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    aria-expanded={addressOpen}
+                    aria-label={`Server ${STATUS[server.status]}, address`}
+                    onClick={() => setShowAddress(!showAddress)}
+                    className={cn(
+                      'flex items-center gap-1.5 rounded px-1 text-caption',
+                      server.status === 'connected' ? 'text-ok' : server.status === 'down' ? 'text-warn' : 'text-fg-3',
+                    )}
+                  >
+                    <span aria-hidden="true" className="h-2 w-2 rounded-full bg-current" />
+                    <span role="status">{STATUS[server.status]}</span>
+                  </button>
+                )}
+                <HoverTip content={HELP.provider} align="end">
+                  <select
+                    id="provider"
+                    tabIndex={0}
+                    aria-label="Local AI provider"
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value as Server['kind'])}
+                    className={FIELD}
+                  >
+                    <option value="none">None</option>
+                    <option value="splash">{SERVER_LABEL.splash}</option>
+                    <option value="llamacpp">{SERVER_LABEL.llamacpp}</option>
+                  </select>
+                </HoverTip>
+              </div>
+              {kind !== 'none' && addressOpen && (
+                // once in use it stays, also when the server answers meanwhile
+                <div className="flex items-center gap-2" onFocus={() => setShowAddress(true)}>
+                  <Address url={config.server.url} onChange={(url) => void apply((c) => ({ ...c, server: { ...c.server, url } }))} />
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    aria-label="Ask the server again"
+                    onClick={server.refresh}
+                    className="grid h-6 w-6 shrink-0 place-content-center rounded-md border border-border bg-surface text-fg-2 hover:text-fg-1"
+                  >
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M20 11a8 8 0 1 0-.6 4M20 4v7h-7" />
+                    </svg>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {open === 'external' && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-12 shrink-0 text-caption text-fg-2">Address</span>
+                <HoverTip content={HELP.externalAddress}>
+                  <input
+                    type="text"
+                    tabIndex={0}
+                    aria-label="External address"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    placeholder="https://openrouter.ai/api"
+                    defaultValue={config.external?.url ?? ''}
+                    onBlur={(event) => void setExternalUrl(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') void setExternalUrl(event.currentTarget.value)
+                      if (event.key === 'Escape') event.stopPropagation() // drops the typing, not the panel
+                    }}
+                    className={cn(FIELD, 'selectable min-w-0 flex-1')}
+                  />
+                </HoverTip>
+              </div>
+              <ExternalKeyRow config={config} status={external.status} onExternalKey={onExternalKey} />
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 w-12 shrink-0 text-caption text-fg-2">Models</span>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+                  {externalModels.map((key) => (
+                    <span key={key} className="flex items-center gap-1 rounded border border-external-line bg-external px-1.5 text-[11px] font-semibold">
+                      {config.localModels[key]!.title}
+                      <button
+                        type="button"
+                        tabIndex={0}
+                        aria-label={`Remove ${config.localModels[key]!.title}`}
+                        onClick={() => dropModel(key)}
+                        className="grid h-3.5 w-3.5 place-content-center rounded text-fg-3 hover:text-warn"
+                      >
+                        <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden="true">
+                          <path d="M6 6l12 12M18 6L6 18" />
+                        </svg>
+                      </button>
+                    </span>
+                  ))}
+                  <ExternalModelAdd listed={external.listed} onAdd={addModel} />
+                </div>
+              </div>
+              <p className="m-0 text-caption text-fg-2">Your prompts and code go to this provider.</p>
+              {problem && (
+                <p role="alert" className="m-0 text-caption font-medium text-warn">
+                  {problem}
+                </p>
+              )}
             </div>
           )}
         </Section>
@@ -371,10 +536,102 @@ export function LimitsTab({
           config={config}
           missing={dialog}
           offered={offered ?? []}
+          externalUsable={external.usable}
           onCancel={() => setDialog(null)}
           onConfirm={(choice) => void confirm(choice)}
         />
       )}
+    </>
+  )
+}
+
+/** The key field: a password written by the shell, never read back. */
+function ExternalKeyRow({
+  config,
+  status,
+  onExternalKey,
+}: {
+  config: Config
+  status: ExternalState['status']
+  onExternalKey: (key: string) => void
+}) {
+  const [draft, setDraft] = React.useState('')
+  const keyFile = config.external?.keyFile ?? null
+  const saved = status === 'ready' || status === 'down' || status === 'refused'
+  const commit = () => {
+    const key = draft.trim()
+    setDraft('')
+    if (key) onExternalKey(key)
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-12 shrink-0 text-caption text-fg-2">Key</span>
+      {keyFile !== null ? (
+        <span className="min-w-0 flex-1 truncate text-caption text-fg-2">from {keyFile}</span>
+      ) : (
+        <HoverTip content={HELP.externalKey}>
+          <input
+            type="password"
+            tabIndex={0}
+            aria-label="External key"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') commit()
+              if (event.key === 'Escape') {
+                event.stopPropagation() // drops the typing, not the panel
+                setDraft('')
+              }
+            }}
+            placeholder="the provider's key"
+            className={cn(FIELD, 'min-w-0 flex-1')}
+          />
+        </HoverTip>
+      )}
+      {keyFile === null && saved && <span className="shrink-0 text-caption text-ok">saved</span>}
+    </div>
+  )
+}
+
+/** One field to type an id or pick it from the provider's suggestions. */
+function ExternalModelAdd({ listed, onAdd }: { listed: Offered[] | null; onAdd: (id: string) => void }) {
+  const [draft, setDraft] = React.useState('')
+  const suggestions = (listed ?? []).slice(0, 200) // never the whole list
+  return (
+    <>
+      <input
+        type="text"
+        tabIndex={0}
+        aria-label="Add an external model"
+        list="external-model-suggestions"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            const id = draft.trim()
+            if (id) onAdd(id)
+            setDraft('')
+          }
+          if (event.key === 'Escape') {
+            event.stopPropagation() // drops the typing, not the panel
+            setDraft('')
+          }
+        }}
+        placeholder="+ type or pick a model"
+        className={cn(FIELD, 'h-[22px] min-w-0 flex-1 text-[11px]')}
+      />
+      <datalist id="external-model-suggestions">
+        {suggestions.map((one) => (
+          <option key={one.id} value={one.id} />
+        ))}
+      </datalist>
     </>
   )
 }

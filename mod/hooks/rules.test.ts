@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DEFAULT_CONFIG } from './generated/contracts'
-import { decide, effortOf, isLocalSession,type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
-import type { Config, Effort, Family } from './lib/types'
+import { decide, effortOf, isLocalSession, isOurRun,type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
+import type { Config, Effort, Family, LocalModel } from './lib/types'
 
 const FAMILIES: Family[] = ['haiku', 'sonnet', 'opus', 'fable']
 const NOTHING: Typed = { fork: false, families: [], effort: null }
@@ -51,7 +51,17 @@ describe('rule 1: a session on a local model', () => {
     expect(isLocalSession('qwen-35b', 'https://anthropic.com/v1')).toBe(false)
     expect(isLocalSession('qwen-35b', 'https://notanthropic.com')).toBe(true)
     expect(isLocalSession('qwen-35b', 'not a url')).toBe(false)
+    // a Claude-named model is never a local session: a paid session behind a
+    // company gateway points at the company's own host
     expect(isLocalSession('claude-sonnet-5-6', 'http://127.0.0.1:18170')).toBe(false)
+    expect(isLocalSession('claude-sonnet-5-6', 'https://gateway.company.test')).toBe(false)
+  })
+
+  test('a run marks itself in its env: a Claude-named model there is exempt too', async () => {
+    const withEnv = (value: string | undefined) => ({ env: { get: async () => value } })
+    expect(await isOurRun(withEnv('1'))).toBe(true)
+    expect(await isOurRun(withEnv('0'))).toBe(false)
+    expect(await isOurRun(withEnv(undefined))).toBe(false)
   })
 })
 
@@ -292,5 +302,152 @@ describe('rule 8: the row maximum', () => {
   test('an unknown effort is allowed and marked', () => {
     expect(run({ effort: null })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
     expect(run({ effort: null }, { effort: 'high' })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
+  })
+})
+
+describe('an external model on the row', () => {
+  const MODELX: LocalModel = {
+    id: 'vendor/model-name',
+    title: 'Model X',
+    context: 0,
+    loadsOnDemand: true,
+    nicknames: [],
+    runCommand: null,
+    external: true,
+  }
+
+  const externalOnly = config(c => {
+    c.server = { kind: 'none', url: '' }
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = MODELX
+    c.profiles.normal.rows.haiku.external = 'modelx'
+  })
+
+  test('applies with the local server off', () => {
+    expect(verdict(run({ caller: 'haiku', effort: 'max' }, {}, null, externalOnly))).toBe('local:row:modelx')
+  })
+
+  test('a typed family runs on Claude for that message, within the effort of the row', () => {
+    const typed = { families: ['haiku' as const] }
+    expect(verdict(run({ caller: 'haiku', effort: 'medium' }, typed, null, externalOnly))).toBe('allow')
+    expect(verdict(run({ caller: 'haiku', effort: 'high' }, typed, null, externalOnly))).toBe('effortTooHigh')
+    expect(verdict(run({ effort: 'low' }, { families: ['opus'] }, null, externalOnly))).toBe('local:row:modelx')
+  })
+
+  test('does not apply for a model that is not flagged external', () => {
+    const c = config(c => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.qwen4 = { ...c.localModels.qwen4!, external: undefined }
+      c.profiles.normal.rows.haiku.external = 'qwen4' // by hand: not an external model
+    })
+    expect(verdict(run({ effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
+  })
+
+  const both = config(c => {
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = MODELX
+    c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx' }
+  })
+
+  test('external first; switched off the greyed local box applies; without one, Claude', () => {
+    expect(verdict(run({ effort: 'max' }, {}, null, both))).toBe('local:row:modelx')
+    const off = config(c => {
+      c.external = { url: '', keyFile: null }
+      c.localModels.modelx = MODELX
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx' }
+    })
+    expect(verdict(run({ effort: 'max' }, {}, null, off))).toBe('local:row:qwen4')
+    const nothingLeft = config(c => {
+      c.server = { kind: 'none', url: '' }
+      c.external = { url: '', keyFile: null }
+      c.localModels.modelx = MODELX
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: null, lastLocal: null, external: 'modelx' }
+    })
+    expect(verdict(run({ effort: 'high' }, {}, null, nothingLeft))).toBe('effortTooHigh')
+    expect(verdict(run({ effort: 'low' }, {}, null, nothingLeft))).toBe('allow')
+  })
+
+  test('the session switch reaches an external model while the server is off', () => {
+    const c = config(c => {
+      c.server = { kind: 'none', url: '' }
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = MODELX
+    })
+    expect(verdict(run({ family: 'fable', effort: 'max' }, {}, { target: 'modelx', at: 5 }, c))).toBe('local:switch:modelx')
+    // "agents on claude" counts while any provider is set up
+    expect(verdict(run({ effort: 'medium' }, {}, { target: 'claude', at: 5 }, c))).toBe('allow')
+  })
+
+  test('a kept type skips the external row too', () => {
+    const c = config(c => {
+      c.keepOnClaude = ['browser-driver']
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = MODELX
+      c.profiles.normal.rows.haiku.external = 'modelx'
+    })
+    expect(verdict(run({ type: 'browser-driver', effort: 'medium' }, {}, null, c))).toBe('allow')
+    expect(verdict(run({ effort: 'low' }, {}, null, c))).toBe('local:row:modelx')
+  })
+})
+
+describe('a model that may run only in some folders', () => {
+  const ALLOWED = { folders: ['/work/allowed'], home: '/home/u', windows: false }
+  const ELSEWHERE = { folders: ['/elsewhere'], home: '/home/u', windows: false }
+
+  const MODELX_ONLY: LocalModel = {
+    id: 'vendor/model-name',
+    title: 'Model X',
+    context: 0,
+    loadsOnDemand: true,
+    nicknames: [],
+    runCommand: null,
+    external: true,
+    onlyIn: ['/work/allowed'],
+  }
+
+  const foldered = config(c => {
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = { ...MODELX_ONLY }
+    c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx' }
+  })
+
+  const decideHere = (c: Config, here: typeof ALLOWED | { folders: string[]; home: string; windows: boolean; doubt: boolean } | null) =>
+    decide(call({}), c, null, typed({}), here)
+
+  test('allowed here the external model applies; elsewhere the greyed box, and the decision says why', () => {
+    expect(decideHere(foldered, ALLOWED)).toEqual({ verdict: 'local', via: 'row', model: 'modelx' })
+    expect(decideHere(foldered, ELSEWHERE)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
+  })
+
+  test('elsewhere without a local box the Claude limits apply', () => {
+    const c = config(c => {
+      c.server = { kind: 'none', url: '' }
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = { ...MODELX_ONLY }
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: null, lastLocal: null, external: 'modelx' }
+    })
+    expect(verdict(decideHere(c, ELSEWHERE))).toBe('allow')
+    expect(verdict(decide(call({ effort: 'high' }), c, null, typed({}), ELSEWHERE))).toBe('effortTooHigh')
+  })
+
+  test('the folder rule holds the local greyed box too', () => {
+    const c = config(c => {
+      c.localModels.qwen4 = { ...c.localModels.qwen4!, onlyIn: ['/work/allowed'] }
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4' }
+    })
+    expect(verdict(decide(call({}), c, null, typed({}), ALLOWED))).toBe('local:row:qwen4')
+    expect(verdict(decide(call({ effort: 'high' }), c, null, typed({}), ELSEWHERE))).toBe('effortTooHigh')
+  })
+
+  test('a typed session switch lifts the folder rule for that session', () => {
+    const lifted = decide(call({}), foldered, { target: 'modelx', at: 5 }, typed({}), ELSEWHERE)
+    expect(verdict(lifted)).toBe('local:switch:modelx')
+  })
+
+  test('every folder given must be allowed: now and start', () => {
+    const both = { folders: ['/work/allowed', '/elsewhere'], home: '/home/u', windows: false }
+    expect(decideHere(foldered, both)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
+    const doubt = { folders: ['/work/allowed'], home: '/home/u', windows: false, doubt: true }
+    expect(decideHere(foldered, doubt)).toEqual({ verdict: 'local', via: 'row', model: 'qwen4', skipped: 'modelx' })
   })
 })

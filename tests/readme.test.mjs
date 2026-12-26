@@ -44,11 +44,15 @@ test('every link in the link row has a heading', () => {
   for (const link of links) assert.ok(headings.includes(link), `no heading for #${link}`)
 })
 
-test('every quoted block message is a real one', () => {
+test('every quoted block message is a real one, and every message is quoted', () => {
   const pattern = (line) => new RegExp(`^${line.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[a-z]+\}/g, '.+?')}$`)
   const patterns = Object.values(messages).map((lines) => pattern(lines[0]))
-  const quoted = [...readme().matchAll(/`(Blocked: [^`]*)`/g)].map((match) => match[1])
-  for (const line of quoted) assert.ok(patterns.some((p) => p.test(line)), `not a message: ${line}`)
+  const quoted = [...readme().matchAll(/`([^`]*)`/g)].map((match) => match[1])
+  // a quoted refusal is a real message, not an invented one
+  for (const line of quoted) {
+    if (line.startsWith('Blocked: ')) assert.ok(patterns.some((p) => p.test(line)), `not a message: ${line}`)
+  }
+  // every message's first line stands quoted in the README
   for (const [index, p] of patterns.entries()) {
     const key = Object.keys(messages)[index]
     assert.ok(quoted.some((line) => p.test(line)), `message not in the README: ${key}`)
@@ -57,10 +61,13 @@ test('every quoted block message is a real one', () => {
 
 // The "What to do" column was written against these lines: reconsider it when one changes.
 const RUN =
-  'Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. ' +
-  "Its output is the subagent's answer:"
+  'Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with ' +
+  "other work. Its output is the subagent's answer; you are woken when it is there."
+
 const SECOND_LINES = {
   localRoute: RUN,
+  externalRoute: RUN,
+  externalNotReady: 'Only the user can fix this, in the menu under Providers, External. Do not use another model instead.',
   sessionSwitch: RUN,
   serverDown: 'Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead.',
   modelMissing: 'Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead.',

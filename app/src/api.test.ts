@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { pickEffort } from '../../mod/hooks/lib/config.ts'
-import { askServer, createWriter } from './api.ts'
-import { FakeBackend, sample } from './test/fake.ts'
+import { askServer, createWriter, offeredKeys } from './api.ts'
+import { FakeBackend, model, QWEN4, sample } from './test/fake.ts'
 
 describe('asking the server', () => {
   it('waits as long as the gate does, so both call the same server down', async () => {
@@ -10,6 +10,22 @@ describe('asking the server', () => {
     await askServer(backend, sample({ server: { kind: 'llamacpp', url: 'http://127.0.0.1:9931' } }))
     expect(backend.asked).toEqual(['http://127.0.0.1:9931/v1/models', 'http://127.0.0.1:9931/models'])
     expect(backend.waits).toEqual([3000, 1500])
+  })
+})
+
+describe('offeredKeys', () => {
+  const config = sample({
+    server: { kind: 'none', url: '' },
+    localModels: { qwen4: QWEN4, modelx: { ...model('Model X', 'vendor/model-name'), external: true } },
+  })
+
+  it('a model counts as offered when its own provider is usable', () => {
+    // local models need the server's list; this window has no server
+    expect(offeredKeys(config, null)).toEqual([])
+    expect(offeredKeys(config, null, true)).toEqual(['modelx'])
+    // the flag on the model is what decides, not the parameter alone
+    const listed = [{ id: QWEN4.id, names: [QWEN4.id], context: null }]
+    expect(offeredKeys(config, listed, true)).toEqual(['qwen4', 'modelx'])
   })
 })
 

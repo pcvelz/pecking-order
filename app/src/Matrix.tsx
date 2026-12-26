@@ -2,8 +2,8 @@
 import * as React from 'react'
 
 import { FAMILY_LABEL, HELP } from '../../mod/hooks/generated/contracts.ts'
-import { EFFORTS, FAMILIES } from '../../mod/hooks/lib/config.ts'
-import type { Config, Effort, Family } from '../../mod/hooks/lib/types.ts'
+import { EFFORTS, FAMILIES, externalOn } from '../../mod/hooks/lib/config.ts'
+import type { Config, Effort, Family, LocalModel } from '../../mod/hooks/lib/types.ts'
 import { cn } from './lib/utils'
 import { HoverTip } from './ui/hover-tip'
 
@@ -12,14 +12,15 @@ const ROWS = [...FAMILIES].reverse() // the highest first
 const LABEL = 'w-[52px] shrink-0'
 const EFFORT_CELL = 'flex-1 basis-0'
 const LOCAL_CELL = 'min-w-[54px] flex-1 basis-0'
-// The fixed part: label, six effort cells and the gap to the local half.
+// The fixed part: label, six effort cells and the gap to the model half.
 const FIXED = 'sticky left-0 z-10 flex shrink-0'
-/** With more models than this the local half scrolls under the fixed part, which then needs a background. */
+/** With more models than this the model half scrolls under the fixed part, which then needs a background. */
 export const FIT = 2
 
 const SHORT: Record<Effort, string> = { none: 'none', low: 'low', medium: 'med', high: 'high', xhigh: 'xhi', max: 'max' }
 
 type BoxState = 'active' | 'remembered' | 'off'
+type Half = 'claude' | 'local' | 'external'
 
 const MARK = {
   check: <path d="M20 6 9 17l-5-5" />,
@@ -34,7 +35,7 @@ function Box({
   help,
   onPick,
 }: {
-  half: 'claude' | 'local'
+  half: Half
   state: BoxState
   missing?: boolean
   label: string
@@ -42,6 +43,7 @@ function Box({
   onPick: () => void
 }) {
   const active = state === 'active'
+  const line = { claude: 'border-claude-line', local: 'border-local-line', external: 'border-external-line' }[half]
   return (
     <HoverTip content={help} side="top">
       <button
@@ -60,11 +62,11 @@ function Box({
           className={cn(
             'grid h-[18px] w-[18px] place-content-center rounded-[5px] border-[1.5px]',
             'group-focus-visible:outline group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring',
-            state === 'off' &&
-              cn('bg-surface group-hover:border-2', half === 'claude' ? 'border-claude-line' : 'border-local-line'),
+            state === 'off' && cn('bg-surface group-hover:border-2', line),
             state === 'off' && missing && 'border-dashed border-fg-3 bg-transparent opacity-60',
             active && half === 'claude' && 'border-claude-solid bg-claude-solid text-on-solid',
             active && half === 'local' && 'border-local-solid bg-local-solid text-on-solid',
+            active && half === 'external' && 'border-external-solid bg-external-solid text-on-solid',
             (state === 'remembered' || (active && missing)) && 'border-grey bg-grey text-on-grey',
           )}
         >
@@ -97,21 +99,27 @@ function moveFocus(event: React.KeyboardEvent<HTMLElement>) {
   radios[(next + radios.length) % radios.length]!.focus()
 }
 
+// The panel is for all projects: it does not say whether the folder rule
+// applies here. It shows that something was set, and the hover text says what.
+const onlyInTip = (model: LocalModel) =>
+  `${model.id} - runs only in: ${model.onlyIn!.join(', ')}. In other folders the greyed box is used, ` +
+  `unless you type "agents on ${model.title}" there. Set in config.json.`
+
 function Title({
   name,
-  title,
-  fullName,
+  model,
   missing,
   onRename,
 }: {
   name: string
-  title: string
-  fullName: string
+  model: LocalModel | null // null: the model is gone from the list
   missing: boolean
   onRename: (title: string) => void
 }) {
   const [draft, setDraft] = React.useState<string | null>(null)
   const done = React.useRef(false)
+  const title = model?.title ?? name
+  const fullName = model?.id ?? name
 
   const finish = (keep: boolean) => {
     if (done.current) return
@@ -124,7 +132,7 @@ function Title({
   return (
     <div data-model={name} className={cn(LOCAL_CELL, 'flex h-6 flex-col items-center justify-center px-0.5 text-[11px]')}>
       {draft === null ? (
-        <HoverTip content={missing ? `${fullName} (not offered now)` : fullName} side="top">
+        <HoverTip content={model?.onlyIn ? onlyInTip(model) : missing ? `${fullName} (not offered now)` : fullName} side="top">
           <button
             type="button"
             tabIndex={0}
@@ -132,8 +140,13 @@ function Title({
               done.current = false
               setDraft(title)
             }}
-            className={cn('max-w-full truncate rounded px-0.5 font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
+            className={cn('flex max-w-full items-center gap-0.5 truncate rounded px-0.5 font-semibold', missing ? 'text-fg-3 line-through' : 'text-fg-1')}
           >
+            {model?.onlyIn !== undefined && (
+              <span aria-hidden="true" title="" className="text-[9px] leading-none text-fg-3">
+                §
+              </span>
+            )}
             {title}
           </button>
         </HoverTip>
@@ -164,42 +177,61 @@ function Title({
 export function Matrix({
   config,
   offered,
+  externalReady,
   onEffort,
   onLocal,
+  onExternal,
   onRename,
 }: {
   config: Config
-  /** keys of the models the server offers; null while that is not known */
+  /** keys of the models the local server offers; null while that is not known */
   offered: string[] | null
+  /** whether the external provider can be used: address allowed and key there */
+  externalReady: boolean
   onEffort: (family: Family, effort: Effort) => void
   onLocal: (family: Family, model: string) => void
+  onExternal: (family: Family, model: string) => void
   onRename: (model: string, title: string) => void
 }) {
   const local = config.server.kind !== 'none'
+  const external = externalOn(config)
   const rows = config.profiles[config.profile].rows
   // A row can name a model that is no longer in the list: it still gets its column.
-  const named = ROWS.map((family) => rows[family].local).filter((key): key is string => key !== null)
-  const models = local ? [...new Set([...Object.keys(config.localModels), ...named])] : []
-  const titleOf = (key: string) => (Object.hasOwn(config.localModels, key) ? config.localModels[key]!.title : key)
-  const isMissing = (key: string) => !Object.hasOwn(config.localModels, key) || (offered !== null && !offered.includes(key))
+  const named = ROWS.flatMap((family) => [rows[family].local, rows[family].external ?? null]).filter(
+    (key): key is string => key !== null,
+  )
+  const isExternal = (key: string) => config.localModels[key]?.external === true
+  const models = (externalOne: boolean) =>
+    local || external
+      ? [...new Set([...Object.keys(config.localModels).filter((key) => isExternal(key) === externalOne), ...named.filter((key) => isExternal(key) === externalOne)])]
+      : []
+  const localModels = models(false)
+  const externalModels = external ? models(true) : []
+  const modelOf = (key: string) => (Object.hasOwn(config.localModels, key) ? config.localModels[key]! : null)
+  const isMissing = (key: string) =>
+    modelOf(key) === null || (isExternal(key) ? !externalReady : offered !== null && !offered.includes(key))
 
-  const fixed = cn(FIXED, local && 'pr-1.5', models.length > FIT && 'bg-bg')
-  const claude = cn('bg-claude', local ? 'w-[168px]' : 'w-[292px]')
+  const anyHalf = local || external
+  const count = localModels.length + externalModels.length
+  const fixed = cn(FIXED, anyHalf && 'pr-1.5', count > FIT && 'bg-bg')
+  const claude = cn('bg-claude', anyHalf ? 'w-[168px]' : 'w-[292px]')
+  const halfHeader = (name: string) => (
+    <div className={cn('flex flex-1 justify-center pt-1 font-semibold', name === 'Local' ? 'bg-local' : 'bg-external')}>
+      {/* stays in view when the models run past the panel */}
+      <span className="sticky left-[234px] right-2 px-2">{name}</span>
+    </div>
+  )
 
   return (
     <div data-testid="matrix-scroll" className="overflow-x-auto scroll-pl-[226px]">
-      <div className={cn('flex flex-col', local ? 'min-w-full w-max' : 'w-max')}>
+      <div className={cn('flex flex-col', anyHalf ? 'min-w-full w-max' : 'w-max')}>
         <div className="flex text-[11px]">
           <div className={fixed}>
             <div className={LABEL} />
             <div className={cn(claude, 'rounded-t-lg pt-1 text-center font-semibold')}>Claude</div>
           </div>
-          {local && (
-            <div className="flex flex-1 justify-center rounded-t-lg bg-local pt-1 font-semibold">
-              {/* stays in view when the models run past the panel */}
-              <span className="sticky left-[234px] right-2 px-2">Local</span>
-            </div>
-          )}
+          {local && halfHeader('Local')}
+          {external && halfHeader('External')}
         </div>
 
         <div className="flex">
@@ -215,17 +247,20 @@ export function Matrix({
           </div>
           {local && (
             <div className="flex flex-1 bg-local">
-              {models.map((key) => (
-                <Title
-                  key={key}
-                  name={key}
-                  title={titleOf(key)}
-                  fullName={Object.hasOwn(config.localModels, key) ? config.localModels[key]!.id : key}
-                  missing={isMissing(key)}
-                  onRename={(title) => onRename(key, title)}
-                />
+              {localModels.map((key) => (
+                <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} onRename={(title) => onRename(key, title)} />
               ))}
-              {models.length === 0 && (
+              {localModels.length === 0 && (
+                <div className="flex h-6 min-w-[100px] flex-1 items-center justify-center text-[11px] text-fg-2">No models yet</div>
+              )}
+            </div>
+          )}
+          {external && (
+            <div className="flex flex-1 bg-external">
+              {externalModels.map((key) => (
+                <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} onRename={(title) => onRename(key, title)} />
+              ))}
+              {externalModels.length === 0 && (
                 <div className="flex h-6 min-w-[100px] flex-1 items-center justify-center text-[11px] text-fg-2">No models yet</div>
               )}
             </div>
@@ -234,7 +269,10 @@ export function Matrix({
 
         {ROWS.map((family, index) => {
           const row = rows[family]
-          const routed = local && row.local !== null
+          const extKey = row.external ?? null
+          const extApplies = external && extKey !== null && modelOf(extKey)?.external === true
+          const localApplies = !extApplies && row.local !== null
+          const routed = extApplies || (local && localApplies)
           const last = index === ROWS.length - 1
           return (
             <div key={family} role="radiogroup" aria-label={FAMILY_LABEL[family]} onKeyDown={moveFocus} className="flex h-[27px]">
@@ -255,17 +293,38 @@ export function Matrix({
               </div>
               {local && (
                 <div className={cn('flex flex-1 bg-local', last && 'rounded-b-lg')}>
-                  {models.map((key) => {
+                  {localModels.map((key) => {
                     const missing = isMissing(key)
+                    const state: BoxState = row.local === key ? (extApplies ? 'remembered' : 'active') : 'off'
                     return (
                       <div key={key} className={LOCAL_CELL}>
                         <Box
                           half="local"
-                          state={row.local === key ? 'active' : 'off'}
+                          state={state}
                           missing={missing}
-                          label={titleOf(key)}
+                          label={modelOf(key)?.title ?? key}
                           help={missing ? HELP.localMissing : HELP.localBox}
                           onPick={() => onLocal(family, key)}
+                        />
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+              {external && (
+                <div className={cn('flex flex-1 bg-external', last && 'rounded-b-lg')}>
+                  {externalModels.map((key) => {
+                    const missing = isMissing(key)
+                    const state: BoxState = extApplies && row.external === key ? 'active' : row.external === key ? 'remembered' : 'off'
+                    return (
+                      <div key={key} className={LOCAL_CELL}>
+                        <Box
+                          half="external"
+                          state={state}
+                          missing={missing}
+                          label={modelOf(key)?.title ?? key}
+                          help={missing ? HELP.externalMissing : HELP.externalBox}
+                          onPick={() => onExternal(family, key)}
                         />
                       </div>
                     )

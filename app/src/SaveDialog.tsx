@@ -13,22 +13,24 @@ export function SaveDialog({
   config,
   missing,
   offered,
+  externalUsable,
   onCancel,
   onConfirm,
 }: {
   config: Config
   missing: Family[]
   offered: string[]
+  externalUsable: boolean
   onCancel: () => void
   onConfirm: (choice: Choice) => void
 }) {
   const [choice, setChoice] = React.useState<Choice>({})
   const ref = React.useRef<HTMLDivElement>(null)
   const problem =
-    config.server.kind === 'none'
-      ? 'Pick a local AI provider first.'
+    config.server.kind === 'none' && !externalUsable
+      ? 'Pick a provider first, under Providers.'
       : offered.length === 0
-        ? 'The server offers no model now.'
+        ? 'No model is offered now.'
         : null
   const complete = !problem && missing.every((family) => choice[family] && offered.includes(choice[family]!))
 

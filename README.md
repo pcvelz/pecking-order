@@ -2,14 +2,14 @@
 
 # Pecking Order
 
-### Decides which Claude model may start which subagent, at what effort, and which subagents run on your own local model instead.
+### Decides which Claude model may start which subagent, at what effort, and which subagents run somewhere else instead: on your own local model, or on an external provider you choose.
 
 A plugin that checks each subagent before it starts, and a small menu in the menu bar of macOS or the taskbar of Windows and Linux.
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Claude Code 2.1.339+](https://img.shields.io/badge/Claude%20Code-2.1.339%2B-D97757)
 
-**[Install](#install) · [What it does](#what-it-does) · [Profiles](#profiles) · [The table](#the-table) · [Local models](#local-models) · [First local run](#your-first-local-run) · [Phrases](#phrases) · [Messages](#messages-you-may-see) · [Switch it off](#switch-it-off) · [Requirements](#requirements)**
+**[Install](#install) · [What it does](#what-it-does) · [Profiles](#profiles) · [The table](#the-table) · [Local models](#local-models) · [External provider](#external-provider) · [First local run](#your-first-local-run) · [Phrases](#phrases) · [Messages](#messages-you-may-see) · [Switch it off](#switch-it-off) · [Requirements](#requirements)**
 
 </div>
 
@@ -34,10 +34,11 @@ It catches an agent's ordinary mistakes; it is not a security boundary. It is no
 | **Forks** | Blocks subagents that copy the whole conversation, unless you ask for one. |
 | **Profiles** | Normal for every day, Save for when your usage runs low. See [Profiles](#profiles). |
 | **Local models** | Sends the subagents of a model you pick to a model on your own machine. See [Local models](#local-models). |
-| **Phrases** | Switches local models on and off from the prompt. See [Phrases](#phrases). |
+| **External provider** | Sends them to a provider you choose instead, for example OpenRouter. See [External provider](#external-provider). |
+| **Phrases** | Switches local and external models on and off from the prompt. See [Phrases](#phrases). |
 | **Activity** | The menu lists recent blocks and local runs, with the reason. |
 
-A subagent routed to a local model never falls back to Claude. If the server is down or the model is missing, it is blocked. The address and login of your paid session are never changed.
+A subagent routed to a local or external model never falls back to Claude. If the server is down, the model is missing, the address is wrong or the key is gone, it is blocked. The address and login of your paid session are never changed.
 
 ## Install
 
@@ -85,11 +86,11 @@ A profile is one set of limits. There are two, and each keeps its own settings.
 
 The values are the highest effort allowed. "none" means no subagents on that model.
 
-Save is a switch next to Normal. It remembers, per model, which local model you picked last, and brings it back the next time. If none was picked yet, or the server no longer offers it, the menu asks you to pick one before Save turns on. It never picks a different model by itself.
+Save is a switch next to Normal. It remembers, per model, which model you picked last, and brings it back the next time. If none was picked yet, or the server no longer offers it, the menu asks you to pick one before Save turns on. It never picks a different model by itself.
 
 ## The table
 
-The panel has one row per Claude model and one active box per row: the highest effort allowed, or a local model.
+The panel has one row per Claude model and one active box per row: the highest effort allowed, or another model, local or external.
 
 ```
 +------------------------------------------------------+
@@ -105,7 +106,7 @@ The panel has one row per Claude model and one active box per row: the highest e
 |  Subagents must be a lower model than the caller (on)|
 |  Block forks                                     (on)|
 |------------------------------------------------------|
-|  Local AI provider       * connected    [ Splash v ] |
+|  Providers                  [ Local * ] [ External ] |
 |------------------------------------------------------|
 |  Lately                                     Show all |
 |  Fable subagents are off.                  4 min ago |
@@ -115,9 +116,11 @@ The panel has one row per Claude model and one active box per row: the highest e
 +------------------------------------------------------+
 ```
 
-Here Haiku subagents run on the local model Qwen4. The greyed-out box `[-]` is the Claude setting it remembers.
+Here Haiku subagents run on the local model Qwen4. The greyed-out box `[-]` is the Claude setting it remembers. The row "Providers" folds open: **Local** to the choice of server and its address, **External** to the address, key and models of a provider you choose.
 
-A row set to a local model is outside the lower-model and effort limits: its subagents run locally whatever the caller or the effort, and typing an effort changes nothing there. Typing the Claude model's name does: for that message its subagents run on Claude.
+A row set to a local or external model is outside the lower-model and effort limits: its subagents run there whatever the caller or the effort, and typing an effort changes nothing there. Typing the Claude model's name does: for that message its subagents run on Claude.
+
+An external choice is kept one step further: it greys the local box instead of replacing it, so clicking the local box brings it back as it was.
 
 The same texts as in the table below show in the panel when you hover over a control.
 
@@ -125,16 +128,22 @@ The same texts as in the table below show in the panel when you hover over a con
 | Control | What it does |
 |---|---|
 | Profile | Which set of subagent limits is in use. Normal is the everyday set and Save is the thriftier one. Each keeps its own settings. |
-| Save | Saves usage: Sonnet and Haiku subagents run on your local model. If none was picked yet, or it is gone, you are asked to pick one first. |
+| Save | Saves usage: Sonnet and Haiku subagents run on a model that is not Claude. If none was picked yet, or it is gone, you are asked to pick one first. |
 | Lower models only | A subagent must use a lower model than its caller (lowest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message. |
 | Block forks | Blocks forks, which are subagents that copy the whole conversation. Typing "fork" in your message allows one. |
 | Local AI provider | The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes. |
 | Server address | The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude. |
 | Claude box | The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed that effort level yourself. |
-| Greyed-out Claude box | Remembered but not in use: subagents of this model now run locally. Click the box to switch back to Claude. |
+| Greyed-out Claude box | Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude. |
 | None box | No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most. |
 | Local box | Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only. |
 | Model not offered | The server does not offer this model now. Subagents sent to it are blocked, never passed to Claude. llama.cpp also needs --jinja. |
+| External provider | A provider you choose that speaks the Anthropic Messages API, for example OpenRouter. Your prompts and code go there. The dot shows whether it is ready. |
+| External address | The address of the external provider, without /v1 at the end. It must be https, or http on this machine. Emptying it switches External off and forgets the key. |
+| External key | The key the provider gave you. It is kept in a file of its own, never in the settings; the menu never shows it. |
+| External models | The models of this provider that you added, one id per box. Typing works on its own; the provider's list is only suggestions. |
+| External box | Runs this model's subagents on this external model. Your prompts and code go to that provider. |
+| External model not ready | The external provider is not ready: the address must be https and the key file there. Subagents sent to it are blocked, never passed to Claude. |
 | Usage line | Your 5-hour and weekly usage as Claude Code last reported it, with the age of the figures. It is only information and changes no rule. |
 | Activity | Recent blocked calls and local runs, newest first: the time, the project, what was asked and why. |
 | Gate status | Whether the gate, the part inside Claude Code that enforces these settings, is installed and was seen recently. |
@@ -146,7 +155,7 @@ The same texts as in the table below show in the panel when you hover over a con
 
 What you type changes the limits for that one prompt:
 
-- **A model's name**, for example "fable" or "opus", lets that model through the lower-model rule. A model set to none is then allowed up to low effort, and one set to a local model runs on Claude, within the effort of its greyed-out box.
+- **A model's name**, for example "fable" or "opus", lets that model through the lower-model rule. A model set to none is then allowed up to low effort, and one set to a local or external model runs on Claude for that message, within the effort of its greyed-out box.
 - **An effort**, such as "opus high" or "effort: high", fixes the level: the subagent must run at exactly that level, so a lower or a higher call is blocked. The level may be above the row's limit. "max" never counts, and naming more than one level fixes nothing.
 - **"fork" or "forked"** allows a fork.
 
@@ -156,14 +165,14 @@ Only text you enter counts, also while Claude is working and in the prompt of a 
 
 Also good to know:
 
-- A session that itself runs on a local model is not limited.
+- A session that itself runs on a local or external model is not limited, and its own subagents are not routed again.
 - The main session may start forks whose name begins with `proactive-`. Claude picks that name itself, so the menu lists each one under Lately.
 - A fork that is allowed skips the other rules.
 - Workflow agents and teammates are checked on their model only, not on effort.
 
 ## Local models
 
-Pick your server under **Local AI provider**. The menu reads the list of models from it, and each model gets a column and a short name. Click the name to change it; "claude", "save" and "normal" are taken by the [phrases](#phrases).
+Pick your server under **Providers, Local**. The menu reads the list of models from it, and each model gets a column and a short name. Click the name to change it; "claude", "save" and "normal" are taken by the [phrases](#phrases).
 
 | Server | Notes |
 |--------|-------|
@@ -192,12 +201,12 @@ If your server holds one model at a time, use the same local model on every row.
    llama-server -m /path/to/model.gguf --alias qwen --jinja
    ```
 
-2. Open the menu and pick the server under **Local AI provider**. It says "connected" when the server answers.
+2. Open the menu, click **Local** under Providers and pick the server. It says "connected" when the server answers.
 3. Does it say "not responding"? Then check the server address that shows below it. Click "connected" to see the address at any other time.
 4. On the Haiku row, tick a box under Local.
-5. In a session that runs on a higher model than Haiku, ask: "Use a Haiku subagent to list the files in this folder."
+5. In a session that runs on a higher model than Haiku, ask: "Use a subagent on your smallest model to list the files in this folder." Do not type "Haiku" here: naming a model runs it on Claude for that message.
 
-Claude's call is blocked with `Blocked: Haiku is routed to Qwen.`, where "Qwen" is your model's short name. Claude then runs the command from that message in the background; Claude Code may ask you to approve it. When the command ends, Claude has the answer. The menu lists the run under Lately, as "Haiku sent to Qwen."
+The call is answered with `Haiku subagents run on Qwen here. This task is ready to start there.`, where "Qwen" is your model's short name. Claude then runs the command from that message in the background, unchanged; Claude Code may ask you to approve it. When the command ends, Claude has the answer. The menu lists the run under Lately, as "Haiku sent to Qwen."
 
 #### Without the menu
 
@@ -231,6 +240,7 @@ Save this as `~/.claude/pecking-order/config.json`. It is the default settings w
   },
   "allAgentsAt": null,
   "server": { "kind": "llamacpp", "url": "http://127.0.0.1:9931" },
+  "external": { "url": "", "keyFile": null },
   "localModels": {
     "qwen": {
       "id": "qwen",
@@ -245,29 +255,70 @@ Save this as `~/.claude/pecking-order/config.json`. It is the default settings w
 }
 ```
 
-`id` is the name the server knows the model by: for llama.cpp the `--alias`, for Splash the `--model` value. For Splash, also set `kind` to `splash` and `url` to its address. Then ask for a Haiku subagent as in step 5.
+`id` is the name the server knows the model by: for llama.cpp the `--alias`, for Splash the `--model` value. For Splash, also set `kind` to `splash` and `url` to its address. Then ask for a subagent as in step 5.
 
 ### What a local run may do
 
-A subagent sent to a local model is blocked, and the message gives Claude one command to run in the background. That command starts a second Claude Code session on your local model, and its output is the subagent's answer. Claude is woken when it ends.
+A subagent sent to a local model is blocked, and the message gives Claude one command to run in the background. That command starts a second Claude Code session on your local model, and its output is the subagent's answer. Claude is woken when it ends. The same holds for a subagent sent to an external model: one command, one session on that provider, and the output is the answer.
 
 - It keeps the instructions and tool list of the subagent type.
 - It gets the same permission mode as your session, never more. `auto` becomes `acceptEdits`, because the check behind `auto` needs a Claude model.
 - Nobody can answer a permission prompt there. Whatever would need approval is refused, and the local agent is asked to list what was refused. With strict permission settings a local run is close to read-only.
 - It starts without your MCP servers.
-- It carries no Anthropic login.
+- It carries no Anthropic login. An external run carries the provider's key through a helper command that reads the key file; the key is never copied into the run's folder or the settings.
 - It may take two hours, the longest Claude Code normally lets a background command run. To allow more, set `BASH_MAX_TIMEOUT_MS` in Claude Code's settings.
 - The message also tells Claude how to follow up in the same local session, or go on after the run was stopped.
 
-Workflow agents, teammates and subagents that ask for their own worktree cannot run locally yet. When a local model applies to them they are blocked.
+Workflow agents, teammates and subagents that ask for their own worktree cannot run on a local or external model yet. When such a model applies to them they are blocked.
 
 Some agent types should stay on Claude, for example one that drives a browser. List their names under `keepOnClaude` in the [settings file](#settings-file): they are never sent to a local model, and the Claude limits apply to them.
 
 Do you have an agent type that runs on Haiku only to start another program, for example to ask another provider? List it under `wrapperAgents`. It stays on Claude, may also start from a Haiku session, and an effort you type does not apply to it.
 
+## External provider
+
+An external provider runs a subagent instead of your own machine: a service you choose and pay. The steps below use **OpenRouter** as the example; it speaks the interface Claude Code needs. A provider with only the OpenAI format works through a translating proxy such as LiteLLM in between: give Pecking Order the proxy's address.
+
+1. Open the menu and click **External** under Providers. The settings fold open below the buttons.
+2. Put the address in **Address**: `https://openrouter.ai/api` for OpenRouter, without `/v1` at the end (the path would double and give a 404). It must be `https`, or `http` on this machine; emptying the field switches External off.
+3. Click **Key** and paste the key the provider gave you. It is written to a file of its own beside the config file, `external.key`, readable by you only; it is never in the settings, and the menu never shows it. Change the host or empty the address later and the key is forgotten, since it belongs to that provider only.
+4. Under **Models**, type or pick the id of the model you want, copied from the provider's list of models, for example `vendor/model-name`, and press Enter. The provider's list is only suggestions; typing works on its own.
+5. Tick the box on a row of the table. An **External** block sits next to Claude and Local, in its own colour.
+
+Know this before you tick the box:
+
+- The prompt and the code the subagent reads leave your machine and go to that provider. So does everything the subagent reads along the way. You pay the provider for it.
+- A run that fails never falls back to Claude: the subagent says so. A missing key or a wrong address blocks the subagent before it starts, with a message that says what to fix.
+- The interface a provider needs is the Anthropic Messages API: `POST <address>/v1/messages`. OpenRouter offers it at the address above; a provider with only the OpenAI format needs LiteLLM or another translating proxy in between.
+- OpenRouter's own warning: only Anthropic's models there are guaranteed to work; other models may not work correctly.
+
+An external model is asked nothing before a run: its list is long and says nothing about your key. Only the address and the key file are checked. While **External** is open, the line "Your prompts and code go to this provider." always stands there.
+
+### Only in some folders
+
+A model can be limited to some folders, local ones and external ones. That is for using an external provider for harmless projects only, and being sure no other project ever goes there. It is set in the [settings file](#settings-file), not in the menu:
+
+```json
+"modelx": {
+  "id": "vendor/model-name",
+  "title": "Model X",
+  "context": 0,
+  "loadsOnDemand": true,
+  "nicknames": [],
+  "runCommand": null,
+  "external": true,
+  "onlyIn": ["~/harmless", "/work/allowed"]
+}
+```
+
+- A folder counts with everything below it; `~/` is your home folder. A session whose folder is not in the list never runs that model: the greyed box is used instead, and without one the Claude limits apply. Each session is judged by the folder it works in now and the one it started in.
+- Typing "agents on modelx" lifts the limit for that one session and says so. "all agents on ..." or a model name in a sentence does not lift it; an "all" phrase saves the choice for the folders where it applies.
+- It looks at the session's folder: a session in an allowed folder that reads files from elsewhere is not stopped.
+- Whoever can write config.json can change it; it is a rule you set, not a security boundary.
+
 ## Phrases
 
-Type one of these anywhere in a message. "qwen4" stands for the short name of one of your local models.
+Type one of these anywhere in a message. "qwen4" stands for the short name of one of your models, local or external.
 
 | Typed | Where | Effect |
 |-------|-------|--------|
@@ -277,7 +328,7 @@ Type one of these anywhere in a message. "qwen4" stands for the short name of on
 | `all agents on claude` | saved, every session | The same as clicking the remembered Claude box on all four rows. |
 | `all agents on save`, `all agents on normal` | saved, every session | Switches the profile. |
 
-The phrases also work over SSH, where the menu cannot be seen.
+The phrases also work over SSH, where the menu cannot be seen. The name of an external model works exactly like a local one.
 
 - "save" and "normal" work only with "all".
 - "all my agents", or any other wording than the three with "all", switches this session only.
@@ -290,12 +341,14 @@ The phrases also work over SSH, where the menu cannot be seen.
 
 ## Messages you may see
 
-The first line says what happened, the rest what to do. These are first lines, with example names filled in.
+A routed task is not a refusal: its first line says where the subagent runs, and the rest is one command to run. The true refusals start with "Blocked:". These are first lines, with example names filled in.
 
 | First line | What to do |
 |------------|------------|
-| `Blocked: Haiku is routed to Qwen4.` | Nothing. Claude runs the command in the message. |
-| `Blocked: this session sends all subagents to Qwen4.` | Nothing. To undo it, type "agents on claude". |
+| `Sonnet subagents run on Qwen3.8 here. This task is ready to start there.` | Nothing. Claude runs the command in the message; its output is the subagent's answer. |
+| `Haiku subagents run on Model X at openrouter.ai. This task is ready to start there.` | Nothing. Claude runs the command in the message. If it fails, Claude says so. |
+| `All subagents of this session run on Qwen4. This task is ready to start there.` | Nothing. To undo it, type "agents on claude". |
+| `Blocked: Haiku is routed to Model X, but the external provider is not ready: the key file is missing or empty.` | Only you can fix it, in the menu under Providers, External. |
 | `Blocked: Haiku is routed to Qwen4, but the Splash server at <url> is not responding.` | Start the server, or pick another box for that model. |
 | `Blocked: Haiku is routed to Qwen4. Splash is running but does not offer that model.` | Load the model, or pick another box for that model. |
 | `Blocked: a Sonnet session may only start a lower model, not Sonnet.` | Claude uses a lower model, or does the work itself. |
@@ -313,14 +366,17 @@ The settings are one JSON file, `~/.claude/pecking-order/config.json`, or `pecki
 
 Without a file, the Normal limits apply with no local server. If the file is broken, the last good copy is used. If there is none, you get the defaults and a notice, once per session.
 
-You can also edit it by hand. The fields are described in the [config reference](shared/README.md), and [default-config.json](shared/default-config.json) is what applies without a file. Extra names for a model, phrases of your own and your own command for a local run can also be set here. With your own command, what a local run may do is up to that command.
+You can also edit it by hand. The fields are described in the [config reference](shared/README.md), and [default-config.json](shared/default-config.json) is what applies without a file. Extra names for a model, phrases of your own, folders a model may run in, and your own command for a local run can also be set here. With your own command, what a local run may do is up to that command.
+
+The provider's key is not in this file: it lives in `external.key` beside it, or in the file `external.keyFile` names.
 
 ## Switch it off
 
 | Way | What it does |
 |-----|--------------|
-| **`agents on claude`** | Turns local models off for this session. The limits stay. |
-| **Provider "None"** | Turns local models off everywhere. The limits stay. |
+| **`agents on claude`** | Turns local and external models off for this session. The limits stay. |
+| **Provider "None"** | Turns local models off everywhere. The choices stay. |
+| **An empty External address** | Turns External off everywhere and forgets the key. The choices stay. |
 | **The two switches** | Turn off "lower models only" or "block forks" for the profile in use. |
 | **`/plugin disable pecking-order@pecking-order`** | Turns the whole gate off. `/plugin enable` with the same name turns it back on. |
 
@@ -329,6 +385,7 @@ You can also edit it by hand. The fields are described in the [config reference]
 - **Claude Code 2.1.339 or newer.**
 - **macOS, Windows or Linux.** The gate needs no bash, jq or Python.
 - **For local models only:** a Splash server (Apple silicon Macs) or a llama.cpp server with `--jinja`.
+- **For an external provider:** an address with the Anthropic Messages API, and the key the provider gave you.
 
 ## Credits
 

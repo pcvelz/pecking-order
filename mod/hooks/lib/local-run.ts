@@ -1,5 +1,8 @@
-// Prepares a subagent run on the local server: its task, its settings and the one command for it.
+// Prepares a subagent run on the local server or the external provider: its
+// task, its settings and the one command for it.
 // Only the local session gets the server's address; nothing of the paid session is changed.
+import { externalAddressOk } from './config'
+import { externalKeyFile } from './files'
 import { look } from './server'
 import type { LocalInput, LocalResult } from './types'
 
@@ -63,16 +66,46 @@ function fill(template: string, values: Record<string, string>): string {
   })
 }
 
+// The address as Claude Code gets it: no trailing slash and no trailing /v1,
+// which would double the path on top of the one the client adds.
+export function externalBase(url: string): string {
+  return url.trim().replace(/\/+$/, '').replace(/\/v1$/, '')
+}
+
 export async function prepareLocal($: any, input: LocalInput): Promise<LocalResult> {
-  const { server, localModels } = input.config
+  const { config } = input
+  const { localModels } = config
   const model = Object.hasOwn(localModels, input.model) ? localModels[input.model] : undefined
   if (!model) return { kind: 'missing' }
   if (input.agentType && !AGENT_TYPE.test(input.agentType)) refuse('agent type')
   // A trailing backslash would escape the closing quote in PowerShell.
   if (UNSAFE.test(model.id) || model.id.startsWith('-') || model.id.endsWith('\\')) refuse('model name')
-  const { state, context } = await look($, server, model)
-  if (state !== 'ok') return { kind: state }
-  const size = context ?? model.context
+
+  // An external model is asked nothing before the run: a long list says nothing
+  // about the key. Only the address and the key file are checked, and a run that
+  // fails never falls back to Claude.
+  let base = ''
+  let keyFile: string | null = null
+  let serverContext: number | null = null
+  if (model.external === true) {
+    base = externalBase(config.external?.url ?? '')
+    const address = externalAddressOk(base)
+    let key = false
+    try {
+      const path = await externalKeyFile($, config)
+      if (UNSAFE.test(path)) refuse('path')
+      keyFile = path
+      key = (await $.fs.read(path)).trim().length > 0 // the key itself is never kept
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('refused:')) throw error
+      key = false
+    }
+    if (!address || !key) return { kind: 'notReady', address, key }
+  } else {
+    const looked = await look($, config.server, model)
+    if (looked.state !== 'ok') return { kind: looked.state }
+    serverContext = looked.context
+  }
 
   const windows = (await $.session.info()).platform === 'windows'
   const slashes = (path: string) => (windows ? path.replaceAll('\\', '/') : path)
@@ -90,7 +123,12 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
   // so it cannot rewrite the settings a follow-up run reads again.
   const taskDir = `${run}/task`
   const task = `${taskDir}/task.md`
-  const program = await $.env.get('CLAUDE_CODE_EXECPATH')
+  // Claude Code gives its own path to the shells it starts, not always to the gate. A real path is
+  // best: its safety check cannot judge a command that starts with a variable.
+  const homeDir = windows ? profile || home : home || profile
+  const installed = homeDir ? `${homeDir}/.local/bin/claude${windows ? '.exe' : ''}` : ''
+  const isThere = installed !== '' && (await $.fs.exists(installed).catch(() => false))
+  const program = (await $.env.get('CLAUDE_CODE_EXECPATH')) || (isThere ? installed : undefined)
   // The other paths are the run folder plus fixed names.
   if (UNSAFE.test(run) || (program && UNSAFE.test(program))) refuse('path')
   await $.fs.write(task, `${input.prompt}\n\n${REFUSED}\n`)
@@ -100,40 +138,76 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     return { kind: 'command', command, resume: '', tool: 'Bash' }
   }
 
-  const settings = `${run}/settings.json`
-  const env = {
-    ANTHROPIC_BASE_URL: server.url.replace(/\/+$/, ''),
-    ANTHROPIC_AUTH_TOKEN: 'local',
-    ANTHROPIC_API_KEY: '',
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: model.id,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: model.id,
-    ANTHROPIC_DEFAULT_OPUS_MODEL: model.id,
-    // Another provider set in this session would take the place of the address above.
-    CLAUDE_CODE_USE_BEDROCK: '0',
-    CLAUDE_CODE_USE_VERTEX: '0',
-    CLAUDE_CODE_USE_FOUNDRY: '0',
-    CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
-    CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
-    CLAUDE_CODE_USE_MANTLE: '0',
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-    API_TIMEOUT_MS: '86400000',
-    CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
-    CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
-    ...(size > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(size) } : {}),
-  }
-  const permissions = await sessionLimits($)
-  await $.fs.write(settings, `${JSON.stringify(permissions ? { env, permissions } : { env }, null, 2)}\n`)
-
   // PowerShell only where Claude Code has no Bash tool: Windows without Git Bash.
   const hasBash = !windows || (await $.tool.list()).some((one: { name: string }) => one.name === 'Bash')
   const tool: Tool = hasBash ? 'Bash' : 'PowerShell'
   const quoted = (text: string) => `"${inDouble(text, tool)}"`
-  // Claude Code gives its own path to the shells it starts, not always to the gate. A plain
-  // `claude` is only the last resort: it may be missing from that shell's PATH.
+  // Installed somewhere else: the shell looks it up. A plain `claude` is the last resort, as it
+  // may be missing from that shell's PATH.
   const lookedUp =
     tool === 'PowerShell'
       ? "$(if ($env:CLAUDE_CODE_EXECPATH) { $env:CLAUDE_CODE_EXECPATH } else { 'claude' })"
       : '"${CLAUDE_CODE_EXECPATH:-claude}"'
+
+  const permissions = await sessionLimits($)
+  let settings: Record<string, unknown>
+  if (model.external === true) {
+    // The provider's key is read by the command: it is never in this file.
+    // Claude Code runs the helper in its own shell, not in our command line:
+    // on Windows that is cmd or PowerShell, and there the path keeps its
+    // backslashes, since cmd reads a forward slash as an option.
+    const helperPath = windows ? keyFile!.replaceAll('/', '\\') : keyFile!
+    const helper = `${windows ? 'type' : 'cat'} "${inDouble(helperPath, windows ? 'PowerShell' : tool)}"`
+    const env = {
+      PECKING_ORDER_RUN: '1',
+      ANTHROPIC_BASE_URL: base,
+      ANTHROPIC_AUTH_TOKEN: '',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: model.id,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: model.id,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: model.id,
+      // Another provider set in this session would take the place of the address above.
+      CLAUDE_CODE_USE_BEDROCK: '0',
+      CLAUDE_CODE_USE_VERTEX: '0',
+      CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
+      // A proxy in between must not get headers of the paid session.
+      ANTHROPIC_CUSTOM_HEADERS: '',
+      CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1',
+      ...(model.context > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(model.context) } : {}),
+    }
+    settings = { apiKeyHelper: helper, env, ...(permissions ? { permissions } : {}) }
+  } else {
+    const size = serverContext ?? model.context
+    const env = {
+      PECKING_ORDER_RUN: '1',
+      ANTHROPIC_BASE_URL: config.server.url.replace(/\/+$/, ''),
+      ANTHROPIC_AUTH_TOKEN: 'local',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: model.id,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: model.id,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: model.id,
+      // Another provider set in this session would take the place of the address above.
+      CLAUDE_CODE_USE_BEDROCK: '0',
+      CLAUDE_CODE_USE_VERTEX: '0',
+      CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      API_TIMEOUT_MS: '86400000',
+      CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
+      CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
+      ...(size > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(size) } : {}),
+    }
+    settings = { env, ...(permissions ? { permissions } : {}) }
+  }
+  const settingsPath = `${run}/settings.json`
+  await $.fs.write(settingsPath, `${JSON.stringify(settings, null, 2)}\n`)
 
   // The local session never gets more rights than this one. The safety check of
   // `auto` needs a Claude model.
@@ -148,7 +222,7 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     '--model',
     quoted(model.id),
     '--settings',
-    quoted(settings),
+    quoted(settingsPath),
     // The task lies outside the folder the session works in; without this a
     // session with no permission rules of its own is refused the read.
     '--add-dir',

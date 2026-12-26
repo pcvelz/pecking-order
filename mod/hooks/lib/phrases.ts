@@ -1,5 +1,5 @@
 import { FAMILY_LABEL } from '../generated/contracts'
-import { applyAll, type AllTarget } from './config'
+import { applyAll, anyProvider, modelRoutable, type AllTarget } from './config'
 import { isReserved } from './models'
 import { notice } from './messages'
 import { asked, instructed, negated, quoted } from './sentence'
@@ -124,9 +124,12 @@ export function parsePhrase(text: string, models: Record<string, LocalModel>, ex
   return text.trim().split(/\s+/).length <= SHORT_MESSAGE ? (found.pop()?.phrase ?? null) : null
 }
 
-// What an "all agents on" phrase does. `offered` is null when the server does not respond.
+// What an "all agents on" phrase does. `offered` is null when a provider that
+// had to be asked does not respond.
 export function planAll(config: Config, target: AllTarget, offered: string[] | null, now: number): { config: Config | null; notice: string } {
-  if (config.server.kind === 'none' && (typeof target !== 'string' || target === 'save')) {
+  const usable =
+    typeof target !== 'string' ? modelRoutable(config, target.model) : target === 'save' ? anyProvider(config) : true
+  if ((typeof target !== 'string' || target === 'save') && !usable) {
     return { config: null, notice: notice('noProvider') }
   }
   if (target === 'save' && offered === null) return { config: null, notice: notice('serverSilent') }

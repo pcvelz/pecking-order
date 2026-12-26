@@ -1,15 +1,28 @@
 {
   "localRoute": [
-    "Blocked: {family} is routed to {model}.",
-    "Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
+    "{family} subagents run on {model} here. This task is ready to start there.",
+    "Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with other work. Its output is the subagent's answer; you are woken when it is there.",
     "{command}",
-    "To follow up, or to go on after it was stopped, run it again with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
+    "Do not call the Agent tool again for this task or do it yourself. It can wait long for its turn: quiet is normal. If it ends with an error, tell the user what it said and use no other model.",
+    "To follow up: the same command with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
+  ],
+  "externalRoute": [
+    "{family} subagents run on {model} at {host}. This task is ready to start there.",
+    "Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with other work. Its output is the subagent's answer; you are woken when it is there.",
+    "{command}",
+    "Do not call the Agent tool again for this task or do it yourself. It can wait long for its turn: quiet is normal. If it ends with an error, tell the user what it said and use no other model.",
+    "To follow up: the same command with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
+  ],
+  "externalNotReady": [
+    "Blocked: {family} is routed to {model}, but the external provider is not ready: {reason}.",
+    "Only the user can fix this, in the menu under Providers, External. Do not use another model instead."
   ],
   "sessionSwitch": [
-    "Blocked: this session sends all subagents to {model}.",
-    "Run this with the {tool} tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
+    "All subagents of this session run on {model}. This task is ready to start there.",
+    "Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with other work. Its output is the subagent's answer; you are woken when it is there.",
     "{command}",
-    "To follow up, or to go on after it was stopped, run it again with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
+    "Do not call the Agent tool again for this task or do it yourself. It can wait long for its turn: quiet is normal. If it ends with an error, tell the user what it said and use no other model.",
+    "To follow up: the same command with --resume {resume} instead of --session-id {resume}. If that finds no conversation, run it again unchanged."
   ],
   "serverDown": [
     "Blocked: {family} is routed to {model}, but the {server} server at {url} is not responding.",

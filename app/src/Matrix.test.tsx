@@ -4,26 +4,36 @@ import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { HELP } from '../../mod/hooks/generated/contracts.ts'
-import { pickEffort, pickLocal } from '../../mod/hooks/lib/config.ts'
+import { pickEffort, pickExternal, pickLocal } from '../../mod/hooks/lib/config.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 import { Matrix } from './Matrix.tsx'
 import { model, QWEN4, sample } from './test/fake.ts'
 
-function Harness({ start, offered }: { start: Config; offered: string[] | null }) {
+function Harness({
+  start,
+  offered,
+  externalReady = true,
+}: {
+  start: Config
+  offered: string[] | null
+  externalReady?: boolean
+}) {
   const [config, setConfig] = useState(start)
   return (
     <Matrix
       config={config}
       offered={offered}
+      externalReady={externalReady}
       onEffort={(family, effort) => setConfig((c) => pickEffort(c, family, effort))}
       onLocal={(family, key) => setConfig((c) => pickLocal(c, family, key))}
+      onExternal={(family, key) => setConfig((c) => pickExternal(c, family, key))}
       onRename={() => {}}
     />
   )
 }
 
-const show = (config = sample(), offered: string[] | null = Object.keys(config.localModels)) => {
-  render(<Harness start={config} offered={offered} />)
+const show = (config = sample(), offered: string[] | null = Object.keys(config.localModels), externalReady = true) => {
+  render(<Harness start={config} offered={offered} externalReady={externalReady} />)
   return userEvent.setup()
 }
 
@@ -142,5 +152,81 @@ describe('Matrix', () => {
   it('a row whose model was removed from the list still shows it', () => {
     show(pickLocal(sample({ localModels: {} }), 'haiku', 'gone'), [])
     expect(checked('Haiku')).toEqual(['gone'])
+  })
+})
+
+describe('the External block', () => {
+  const MODELX = { ...model('Model X', 'vendor/model-name'), external: true as const }
+  const extSample = () =>
+    sample({
+      external: { url: 'https://provider.test/api', keyFile: null },
+      localModels: { qwen4: QWEN4, modelx: MODELX },
+    })
+
+  it('lists only external models; Local keeps the others', () => {
+    show(extSample())
+    expect(screen.getByText('Local')).toBeTruthy()
+    expect(screen.getByText('External')).toBeTruthy()
+    expect(box('Haiku', 'Model X')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Model X' })).toBeTruthy() // its title
+    expect(box('Haiku', 'Qwen4')).toBeTruthy()
+    expect(screen.queryByText('Qwen3.8')).toBeNull()
+  })
+
+  it('picking an external box greys the Claude box and the local one', async () => {
+    const user = show(pickLocal(extSample(), 'haiku', 'qwen4'))
+    await user.click(box('Haiku', 'Model X'))
+    expect(checked('Haiku')).toEqual(['Model X'])
+    expect(box('Haiku', 'medium').dataset.state).toBe('remembered')
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('remembered')
+  })
+
+  it('picking a Claude box clears both; picking the local box drops the external one', async () => {
+    const chosen = pickExternal(pickLocal(extSample(), 'haiku', 'qwen4'), 'haiku', 'modelx')
+    const user = show(chosen)
+    await user.click(box('Haiku', 'medium'))
+    expect(checked('Haiku')).toEqual(['medium'])
+    expect(box('Haiku', 'Model X').dataset.state).toBe('off')
+    await user.click(box('Haiku', 'Qwen4'))
+    expect(box('Haiku', 'Model X').dataset.state).toBe('off')
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
+  })
+
+  it('external off hides the block; the greyed local box is active again', () => {
+    const off = sample({ external: { url: '', keyFile: null }, localModels: { qwen4: QWEN4, modelx: MODELX } })
+    show(pickExternal(pickLocal(off, 'haiku', 'qwen4'), 'haiku', 'modelx'))
+    expect(screen.queryByText('External')).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Model X' })).toBeNull()
+    expect(checked('Haiku')).toEqual(['Qwen4'])
+    expect(box('Haiku', 'medium').dataset.state).toBe('remembered')
+  })
+
+  it('an external model of a provider that is not ready is shown missing', async () => {
+    const user = show(extSample(), Object.keys(extSample().localModels), false)
+    expect(box('Haiku', 'Model X').dataset.missing).toBe('true')
+    expect(box('Haiku', 'Qwen4').dataset.missing).toBeUndefined()
+    await user.hover(box('Haiku', 'Model X'))
+    expect(await tip()).toBe(HELP.externalMissing)
+  })
+
+  it('the external box has its own help and colour', async () => {
+    const user = show(extSample())
+    await user.hover(box('Haiku', 'Model X'))
+    expect(await tip()).toBe(HELP.externalBox)
+    expect(extSample().localModels.modelx.external).toBe(true)
+  })
+
+  it('a model with onlyIn carries a mark and a hover text about the folders', async () => {
+    const c = extSample()
+    c.localModels.modelx.onlyIn = ['/work/allowed', '~/harmless']
+    const user = show(c)
+    const title = screen.getByRole('button', { name: 'Model X' })
+    expect(within(title).getByText('§')).toBeTruthy()
+    await user.hover(title)
+    const text = await tip()
+    expect(text).toContain('vendor/model-name')
+    expect(text).toContain('/work/allowed')
+    expect(text).toContain('~/harmless')
+    expect(text).toContain('Set in config.json.')
   })
 })

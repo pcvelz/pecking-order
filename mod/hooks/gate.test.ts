@@ -40,6 +40,13 @@ type World = {
   inside?: (e: any) => Promise<unknown>
   // ids the local server lists; without it, the server does not respond.
   serves?: string[]
+  // deny and ask rules of this session, for a run's settings.
+  rules?: { behavior: 'allow' | 'deny' | 'ask'; rule: string; source: string }[]
+  // fs.stat answers: where a link leads, and which paths do not resolve.
+  real?: Record<string, string>
+  statMissing?: string[]
+  // the folder the session started in; the cwd by default
+  root?: string
   // Folders that are there but cannot be listed.
   locked?: string[]
   // When a file was last written; the others just now.
@@ -70,17 +77,21 @@ function world(on: any, w: World = {}) {
   const clock = mock.clock(on, { now: NOW })
   on('session.id', () => ({ value: SID }))
   on('session.cwd', () => ({ value: w.cwd ? w.cwd() : CWD }))
+  on('session.root', () => ({ value: w.root ?? (w.cwd ? w.cwd() : CWD) }))
   on('session.model', () => ({ value: w.model ?? 'claude-fable-5-1' }))
+  on('session.info', () => ({ value: { platform: 'linux' } }))
   on('settings.read', () => ({ value: { enabledPlugins: w.plugins ?? {} } }))
   on('state.get', { plugin: 'engine', key: 'mode' }, () => ({ value: { value: 'acceptEdits', version: 1 } }))
-  if (w.serves) {
-    // What a local run reads on its way to the command.
-    on('session.info', () => ({ value: { platform: 'linux' } }))
-    on('state.get', { plugin: 'engine', key: 'rules' }, () => ({ value: { value: { rules: [], directories: [] }, version: 1 } }))
-  }
+  // What a local or external run reads on its way to the command.
+  on('state.get', { plugin: 'engine', key: 'rules' }, () => ({ value: { value: { rules: w.rules ?? [], directories: [] }, version: 1 } }))
   on('fs.exists', (_: unknown, e: { path: string }) => ({
     value: files.has(e.path) || [...files.keys()].some(f => f.startsWith(`${e.path}/`)),
   }))
+  // The engine resolves real paths through stat; a missing path is a rejection.
+  on('fs.stat', (_: unknown, e: { path: string }) => {
+    if (w.statMissing?.includes(e.path)) throw new Error(`ENOENT ${e.path}`)
+    return { value: { realPath: (w.real ?? {})[e.path] ?? e.path } }
+  })
   on('fs.read', (_: unknown, e: { path: string }) => {
     if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"0.1.0"}' }
     const text = files.get(e.path)
@@ -262,7 +273,7 @@ describe('the Agent tool', () => {
     const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
     const r = await agent($)
-    expect(r.deny).toMatch('Blocked: Haiku is routed to Qwen4')
+    expect(r.deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
     expect(w.ran).toEqual([])
     expect(w.activity()).toHaveLength(1)
   })
@@ -281,14 +292,14 @@ describe('the Agent tool', () => {
   test('the same call without isolation still goes to the local route', async ($, on) => {
     world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
-    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
   })
 
   test('a local run is noted as sent to the model, not as blocked', async ($, on) => {
     const w = world(on, { serves: ['q4'], files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
     const r = await agent($)
-    expect(r.deny).toMatch('Haiku is routed to Qwen4')
+    expect(r.deny).toMatch('Haiku subagents run on Qwen4 here.')
     expect(w.ran).toEqual([])
     expect(w.activity()).toEqual([
       { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'local', text: 'Sent to Qwen4.' },
@@ -658,13 +669,257 @@ describe('which definition counts', () => {
   })
 })
 
-describe('no local AI provider', () => {
-  const off = () => config(c => (c.server = { kind: 'none', url: '' }))
+describe('the external provider', () => {
+  const KEY = `${DIR}/external.key`
+  const extConfig = (change: (c: Config) => void = () => {}): Config =>
+    config(c => {
+      c.server = { kind: 'none', url: '' }
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = {
+        id: 'vendor/model-name',
+        title: 'Model X',
+        context: 131072,
+        loadsOnDemand: true,
+        nicknames: [],
+        runCommand: null,
+        external: true,
+      }
+      change(c)
+    })
+  const withKey = (change: (c: Config) => void = () => {}): Record<string, string> => ({
+    [CONFIG]: JSON.stringify(extConfig(change)),
+    [KEY]: 'secret-key',
+  })
+
+  test('a run is handed over like a local one; the key stays nowhere', async ($, on) => {
+    const w = world(on, { files: withKey(c => (c.profiles.normal.rows.haiku.external = 'modelx')) })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Haiku subagents run on Model X at provider.test.')
+    expect(r.deny).toContain(`--model "vendor/model-name"`)
+    expect(r.deny).not.toContain('secret-key')
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'local', text: 'Sent to Model X.' },
+    ])
+    // the run folder holds the helper and no key
+    const settings = [...w.files.entries()].find(([path]) => path.endsWith('/settings.json'))!
+    const parsed = JSON.parse(settings[1])
+    expect(parsed.apiKeyHelper).toBe('cat "/home/u/.claude/pecking-order/external.key"')
+    expect(parsed.env.PECKING_ORDER_RUN).toBe('1')
+    expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('')
+    expect(settings[1]).not.toContain('secret-key')
+  })
+
+  test('blocked without a key file, naming the key', async ($, on) => {
+    const ready = extConfig(c => (c.profiles.normal.rows.haiku.external = 'modelx'))
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(ready) } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBe(
+      render('externalNotReady', { family: 'Haiku', model: 'Model X', reason: 'the key file is missing or empty' }),
+    )
+    expect(w.activity()).toMatchObject([{ verdict: 'block', text: 'Blocked: Haiku is routed to Model X, but the external provider is not ready: the key file is missing or empty.' }])
+  })
+
+  test('blocked with an empty key file', async ($, on) => {
+    const ready = extConfig(c => (c.profiles.normal.rows.haiku.external = 'modelx'))
+    world(on, { files: { [CONFIG]: JSON.stringify(ready), [KEY]: '' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('the key file is missing or empty')
+  })
+
+  test('blocked with a plain http address, naming the address', async ($, on) => {
+    const http = extConfig(c => {
+      c.external = { url: 'http://provider.test', keyFile: null }
+      c.profiles.normal.rows.haiku.external = 'modelx'
+    })
+    world(on, { files: { [CONFIG]: JSON.stringify(http), [KEY]: 'secret-key' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBe(
+      render('externalNotReady', {
+        family: 'Haiku',
+        model: 'Model X',
+        reason: 'the address must be https, or http on this machine',
+      }),
+    )
+  })
+
+  test('a session on an external model is not limited or routed again', async ($, on) => {
+    const w = world(on, { env: { ANTHROPIC_BASE_URL: 'https://provider.test/api' }, files: withKey() })
+    await step($, 'vendor/model-name')
+    await step($, 'claude-haiku-5-5', 'low', 'sub1')
+    expect((await agent($, { model: 'opus', effort: 'max' })).deny).toBeUndefined()
+    expect((await agent($, { agentId: 'sub1', model: 'opus' })).deny).toBeUndefined()
+  })
+
+  test('a session behind a company gateway stays limited', async ($, on) => {
+    // a Claude-named model at a foreign host is a paid session, not a local one
+    world(on, { env: { ANTHROPIC_BASE_URL: 'https://gateway.company.test' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { model: 'opus' })).deny).toMatch('not Opus')
+  })
+
+  test('a run that marked itself is exempt, whatever model it runs', async ($, on) => {
+    const w = world(on, { env: { PECKING_ORDER_RUN: '1' } })
+    await step($, 'anthropic/claude-sonnet-4.5')
+    await step($, 'claude-haiku-5-5', 'low', 'sub1')
+    expect((await agent($, { model: 'opus', effort: 'max' })).deny).toBeUndefined()
+    expect((await agent($, { agentId: 'sub1', model: 'opus' })).deny).toBeUndefined()
+    expect(w.ran).toHaveLength(2)
+  })
+
+  test('phrases reach an external model while the local server is off', async ($, on) => {
+    const w = world(on, { files: withKey() })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on modelx')
+    expect(w.toasts.at(-1)).toBe('This session: all subagents go to Model X.')
+    const r = await agent($)
+    expect(r.deny).toMatch('All subagents of this session run on Model X.')
+    await type($, 'all agents on modelx')
+    expect(w.saved().profiles.normal.rows.haiku.external).toBe('modelx')
+    expect(w.saved().allAgentsAt).toBe(NOW)
+  })
+
+  test('all agents on save counts an external row as filled', async ($, on) => {
+    const save = extConfig(c => {
+      c.profiles.save.rows.sonnet.external = 'modelx'
+      c.profiles.save.rows.haiku.external = 'modelx'
+    })
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(save), [KEY]: 'secret-key' } })
+    await type($, 'all agents on save')
+    expect(w.saved().profile).toBe('save')
+    expect(w.toasts).toEqual(['Saved for every session: the Save profile is on.'])
+  })
+})
+
+describe('a model that only runs in some folders', () => {
+  const KEY = `${DIR}/external.key`
+  const foldered = (change: (c: Config) => void = () => {}): Config =>
+    config(c => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = {
+        id: 'vendor/model-name',
+        title: 'Model X',
+        context: 0,
+        loadsOnDemand: true,
+        nicknames: [],
+        runCommand: null,
+        external: true,
+        onlyIn: ['/work/allowed'],
+      }
+      c.profiles.normal.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4', external: 'modelx' }
+      change(c)
+    })
+
+  test('out of its folders the greyed local box is used, and the activity says why', async ($, on) => {
+    // the session works in /work/my project, which is not /work/allowed
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(foldered()), [KEY]: 'secret-key' }, serves: ['q4'] })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Haiku subagents run on Qwen4 here.')
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'local', text: 'Model X does not run in this folder. Sent to Qwen4.' },
+    ])
+  })
+
+  test('a real path decides: a link into an allowed folder does not smuggle one in', async ($, on) => {
+    // the session folder is a link; through it one lands outside the allowed folder
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(foldered()), [KEY]: 'secret-key' },
+      real: { [`${CWD}/link`]: '/elsewhere' },
+      cwd: () => `${CWD}/link`,
+      serves: ['q4'],
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
+  })
+
+  test('in an allowed folder the external model applies', async ($, on) => {
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(foldered()), [KEY]: 'secret-key' },
+      cwd: () => '/work/allowed/project',
+    })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toMatch('Haiku subagents run on Model X at provider.test.')
+  })
+
+  test('an onlyIn entry that does not resolve just matches nothing', async ($, on) => {
+    const gone = foldered(c => (c.localModels.modelx.onlyIn = ['/work/allowed', '/gone']))
+    const w = world(on, {
+      files: { [CONFIG]: JSON.stringify(gone), [KEY]: 'secret-key' },
+      cwd: () => '/work/allowed/project',
+      statMissing: ['/gone'],
+    })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Model X at provider.test.')
+  })
+
+  test('a typed phrase lifts the folder rule for this session, and says so', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(foldered()), [KEY]: 'secret-key' } })
+    await step($, 'claude-sonnet-5-6')
+    await type($, 'agents on modelx')
+    expect(w.toasts).toEqual([
+      'This session: all subagents go to Model X.',
+      'Model X normally does not run in this folder. Allowed for this session, because you typed it.',
+    ])
+    expect((await agent($)).deny).toMatch('All subagents of this session run on Model X.')
+    // the next phrase ends it
+    await type($, 'agents on claude')
+    const r = await agent($)
+    expect(r.deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
+  })
+
+  test('a claude -p run, a pasted phrase and an all phrase do not lift it', async ($, on) => {
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(foldered()), [KEY]: 'secret-key' }, serves: ['q4'] })
+    await step($, 'claude-sonnet-5-6')
+    // from a claude -p run: the folder rule holds, the rows apply
+    await type($, 'agents on modelx', { kind: 'sdk' })
+    expect(w.toasts.at(-1)).toBe('This session: all subagents go to Model X.')
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
+    // pasted: not even a switch
+    await type($, 'look: <pasted_content id="1">agents on modelx</pasted_content>')
+    expect(w.toasts).toHaveLength(1)
+    // all: saves the choice for the folders where it applies
+    await w.clock.advance(1000)
+    await type($, 'all agents on modelx')
+    expect(w.saved().profiles.normal.rows.haiku.external).toBe('modelx')
+    expect(w.toasts.at(-1)).toBe('Saved for every session: all subagents go to Model X.')
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
+  })
+
+  test('a model with a runCommand goes through the same folder rule', async ($, on) => {
+    const own = foldered(c => {
+      c.server = { kind: 'none', url: '' }
+      c.localModels.modelx = { ...c.localModels.modelx!, runCommand: 'mytool --task "{task}" --model {model}' }
+    })
+    // out of the folder there is no greyed box: the Claude limits apply
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(own), [KEY]: 'secret-key' } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
+  })
+
+  test('in its folder the same model uses its own command', async ($, on) => {
+    const own = foldered(c => {
+      c.server = { kind: 'none', url: '' }
+      c.localModels.modelx = { ...c.localModels.modelx!, runCommand: 'mytool --task "{task}" --model {model}' }
+    })
+    const w = world(on, { files: { [CONFIG]: JSON.stringify(own), [KEY]: 'secret-key' }, cwd: () => '/work/allowed' })
+    await step($, 'claude-sonnet-5-6')
+    const r = await agent($)
+    expect(r.deny).toContain('mytool --task "')
+    expect(w.activity()).toMatchObject([{ verdict: 'local', text: 'Sent to Model X.' }])
+  })
+})
+
+describe('no local AI provider', () => {  const off = () => config(c => (c.server = { kind: 'none', url: '' }))
 
   test('a local phrase changes nothing and says so', async ($, on) => {
     const w = world(on, { files: { [CONFIG]: JSON.stringify(off()) } })
     for (const text of ['agents on qwen4', 'all agents on qwen4', 'all agents on save']) await type($, text)
-    expect(w.toasts).toEqual(Array(3).fill('No local AI provider is set. Pick one in Pecking Order.'))
+    expect(w.toasts).toEqual(Array(3).fill('No AI provider is set for that model. Pick one in Pecking Order.'))
     expect(w.saved()).toEqual(off())
     expect(w.statuses.at(-1)).toBeUndefined()
   })
@@ -712,7 +967,7 @@ describe('typed phrases', () => {
     await $.session.start({ cwd: CWD, surface: null, isInteractive: true })
     expect(w.statuses.at(-1)).toMatch('Subagents: Qwen4')
     await step($, 'claude-sonnet-5-6')
-    expect((await agent($)).deny).toMatch('Haiku is routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
   })
 
   test('all agents on changes the config and beats an older switch', async ($, on) => {
@@ -727,7 +982,7 @@ describe('typed phrases', () => {
     expect((await agent($)).deny).toBeUndefined()
     await type($, 'all agents on qwen4')
     expect(w.saved().profiles.normal.rows.haiku.local).toBe('qwen4')
-    expect((await agent($)).deny).toMatch('Haiku is routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
     expect([...w.files.keys()].filter(f => f.endsWith('.tmp'))).toEqual([])
   })
 
@@ -918,9 +1173,9 @@ describe('the config file', () => {
   test('broken JSON uses the last good copy', async ($, on) => {
     const w = world(on, { files: { [CONFIG]: JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
-    expect((await agent($)).deny).toMatch('routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
     w.files.set(CONFIG, '{ broken')
-    expect((await agent($)).deny).toMatch('routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
     expect(w.toasts).toEqual([])
   })
 
@@ -942,7 +1197,7 @@ describe('the config file', () => {
   test('CLAUDE_CONFIG_DIR moves the folder', async ($, on) => {
     world(on, { env: { CLAUDE_CONFIG_DIR: '/cfg' }, files: { '/cfg/pecking-order/config.json': JSON.stringify(haikuLocal) } })
     await step($, 'claude-sonnet-5-6')
-    expect((await agent($)).deny).toMatch('routed to Qwen4')
+    expect((await agent($)).deny).toMatch('Blocked: Haiku is routed to Qwen4, but the Splash server')
   })
 })
 

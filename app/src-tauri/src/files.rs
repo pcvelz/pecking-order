@@ -168,6 +168,74 @@ pub fn remove_old_runs(dir: &Path, now: SystemTime) {
     }
 }
 
+/// The provider's key file: external.key beside the config unless the config
+/// names one, which may start with ~/.
+pub fn external_key_path(dir: &Path, key_file: &Option<String>, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = key_file.as_deref().map(str::trim);
+    let Some(set) = set else { return Some(dir.join("external.key")) };
+    if set.is_empty() {
+        return None;
+    }
+    if set == "~" || set.starts_with("~/") {
+        let home = env("HOME").or_else(|| env("USERPROFILE"))?;
+        let rest = set.strip_prefix("~/").unwrap_or("");
+        return Some(PathBuf::from(home).join(rest));
+    }
+    Some(PathBuf::from(set))
+}
+
+/// Whether the key file is there and holds more than white space; the key itself is never returned here.
+pub fn external_key_state(path: Option<PathBuf>) -> &'static str {
+    let Some(path) = path else { return "missing" };
+    match fs::read(path) {
+        Ok(bytes) if !bytes.iter().all(|byte| byte.is_ascii_whitespace()) => "present",
+        Ok(_) => "empty",
+        Err(_) => "missing",
+    }
+}
+
+/// Writes the provider's key beside the config, readable by the user only
+/// where that counts (0600), created that way.
+pub fn write_external_key(path: &Path, key: &str) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(parent)?;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp = parent.join(format!(".key.tmp.{}.{nanos}.{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let written = {
+        let mut open = fs::OpenOptions::new();
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        open.open(&tmp).and_then(|mut file| file.write_all(key.as_bytes()))
+    };
+    match written {
+        Ok(()) => fs::rename(&tmp, path)?,
+        Err(error) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
+        }
+    }
+    // a replaced file keeps the mode too
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Another host got the address: the saved key does not belong to it.
+pub fn forget_external_key(dir: &Path) {
+    let _ = fs::remove_file(dir.join("external.key"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +367,75 @@ mod tests {
         fs::create_dir_all(tmp.path().join("runs/one")).unwrap();
         remove_old_runs(tmp.path(), SystemTime::now() + Duration::from_secs(13 * 24 * 60 * 60));
         assert!(tmp.path().join("runs/one").exists());
+    }
+
+    fn env_of<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| pairs.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string())
+    }
+
+    #[test]
+    fn the_key_file_lives_beside_the_config_unless_one_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let none: Option<String> = None;
+        let path = external_key_path(dir.path(), &none, env_of(&[]));
+        assert_eq!(path, Some(dir.path().join("external.key")));
+        // a named file may start with ~/
+        let home = env_of(&[("HOME", "/home/u")]);
+        let named = Some("~/keys/provider".to_string());
+        assert_eq!(external_key_path(dir.path(), &named, home), Some(PathBuf::from("/home/u/keys/provider")));
+        let tilde = Some("~".to_string());
+        assert_eq!(external_key_path(dir.path(), &tilde, env_of(&[("HOME", "/h")])), Some(PathBuf::from("/h")));
+        // a missing home or an empty name: no path
+        assert_eq!(external_key_path(dir.path(), &named, env_of(&[])), None);
+        let empty = Some("  ".to_string());
+        assert_eq!(external_key_path(dir.path(), &empty, env_of(&[])), None);
+    }
+
+    #[test]
+    fn the_key_state_never_reads_the_key_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(external_key_state(None), "missing");
+        assert_eq!(external_key_state(Some(tmp.path().join("gone"))), "missing");
+        let path = tmp.path().join("external.key");
+        fs::write(&path, "").unwrap();
+        assert_eq!(external_key_state(Some(path.clone())), "empty");
+        // white space only is no key either; a line break is a normal key
+        fs::write(&path, "\n \n").unwrap();
+        assert_eq!(external_key_state(Some(path.clone())), "empty");
+        fs::write(&path, "secret\n").unwrap();
+        assert_eq!(external_key_state(Some(path)), "present");
+    }
+
+    #[test]
+    fn the_external_key_is_written_0600() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("external.key");
+        write_external_key(&path, "secret").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // written again: replaced, and the mode stays
+        write_external_key(&path, "new").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(fs::read_dir(tmp.path()).unwrap().count() == 1, "no temporary file stays");
+    }
+
+    #[test]
+    fn forgetting_removes_only_the_beside_config_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let named = tmp.path().join("mine.key");
+        fs::write(tmp.path().join("external.key"), "a").unwrap();
+        fs::write(&named, "b").unwrap();
+        forget_external_key(tmp.path());
+        assert!(!tmp.path().join("external.key").exists());
+        assert!(named.exists());
     }
 }

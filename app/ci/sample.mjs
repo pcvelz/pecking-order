@@ -16,6 +16,12 @@ for (const [key, title, id] of models) {
   config.localModels[key] = { id, title, context: 0, loadsOnDemand: false, nicknames: [], runCommand: null }
 }
 if (models.length > 0) Object.assign(config.profiles.normal.rows.haiku, { local: 'qwen4', lastLocal: 'qwen4' })
+// The sample server stands in for the external provider as well.
+config.external = { url: `http://127.0.0.1:${port}`, keyFile: null }
+config.localModels['model-x'] = {
+  id: 'vendor/model-name', title: 'Model X', context: 0, loadsOnDemand: true, nicknames: [], runCommand: null, external: true,
+}
+Object.assign(config.profiles.normal.rows.sonnet, { local: models.length > 1 ? 'qwen3.8' : null, external: 'model-x' })
 
 const dir = join(folder, 'pecking-order')
 mkdirSync(join(dir, 'activity'), { recursive: true })
@@ -24,6 +30,7 @@ const now = Date.now()
 const minutes = (n) => now - n * 60_000
 
 write('config.json', config)
+writeFileSync(join(dir, 'external.key'), 'sample\n', { mode: 0o600 })
 write('usage.json', { fiveHour: 42, sevenDay: 18, at: minutes(3) })
 write('gate.json', { version: '0.1.0', seenAt: minutes(5) })
 write(join('activity', 'sample.json'), [

@@ -23,9 +23,12 @@ const contrast = (a: string, b: string) => {
 }
 
 const PAIRS = [
-  ...['bg', 'surface', 'claude-bg', 'local-bg'].flatMap((back) => ['fg-1', 'fg-2', 'fg-3'].map((text) => [text, back])),
+  ...['bg', 'surface', 'claude-bg', 'local-bg', 'external-bg'].flatMap((back) =>
+    ['fg-1', 'fg-2', 'fg-3'].map((text) => [text, back]),
+  ),
   ['on-solid', 'claude-solid'],
   ['on-solid', 'local-solid'],
+  ['on-solid', 'external-solid'],
   ['on-grey', 'grey'],
   ['inverse-fg', 'inverse'],
   ['warn', 'bg'],

@@ -17,10 +17,11 @@ describe('localDeny, every outcome of the local run', () => {
   test('a command from the row', () => {
     expect(localDeny(row, command, config, 'haiku')).toBe(
       [
-        'Blocked: Haiku is routed to Qwen4.',
-        "Run this with the Bash tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
+        'Haiku subagents run on Qwen4 here. This task is ready to start there.',
+        'Run this command once, unchanged, with the Bash tool in the background (timeout 7200000), and go on with other work. Its output is the subagent\'s answer; you are woken when it is there.',
         '"/bin/claude" -p "a $1 {model}"',
-        'To follow up, or to go on after it was stopped, run it again with --resume u-1 instead of --session-id u-1. If that finds no conversation, run it again unchanged.',
+        'Do not call the Agent tool again for this task or do it yourself. It can wait long for its turn: quiet is normal. If it ends with an error, tell the user what it said and use no other model.',
+        'To follow up: the same command with --resume u-1 instead of --session-id u-1. If that finds no conversation, run it again unchanged.',
       ].join('\n'),
     )
   })
@@ -29,9 +30,10 @@ describe('localDeny, every outcome of the local run', () => {
     const own: LocalResult = { kind: 'command', command: 'run it', resume: '', tool: 'PowerShell' }
     expect(localDeny({ via: 'switch', model: 'qwen4' }, own, config, 'opus')).toBe(
       [
-        'Blocked: this session sends all subagents to Qwen4.',
-        "Run this with the PowerShell tool in the background, unchanged, with timeout 7200000: it can wait long for its turn. Its output is the subagent's answer:",
+        'All subagents of this session run on Qwen4. This task is ready to start there.',
+        'Run this command once, unchanged, with the PowerShell tool in the background (timeout 7200000), and go on with other work. Its output is the subagent\'s answer; you are woken when it is there.',
         'run it',
+        'Do not call the Agent tool again for this task or do it yourself. It can wait long for its turn: quiet is normal. If it ends with an error, tell the user what it said and use no other model.',
       ].join('\n'),
     )
   })

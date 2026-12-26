@@ -90,7 +90,11 @@ export class FakeBackend implements Backend {
   /** what was asked of the panel itself */
   did: string[] = []
 
-  fit() {}
+  fits: [number, number][] = []
+
+  fit(width: number, height: number) {
+    this.fits.push([width, height])
+  }
 
   hide() {
     this.did.push('hide')
@@ -98,5 +102,32 @@ export class FakeBackend implements Backend {
 
   quit() {
     this.did.push('quit')
+  }
+
+  /** The key the shell holds, as the page never reads it back. */
+  externalKey: string | null = null
+  externalKeyWrites: string[] = []
+  /** The external provider's list; null: it does not respond */
+  externalListed: { id: string; context_length?: number }[] | null = [{ id: 'vendor/model-name', context_length: 131072 }]
+  externalAsked: string[] = []
+
+  async setExternalKey(key: string) {
+    this.externalKeyWrites.push(key)
+    this.externalKey = key
+  }
+
+  async forgetExternalKey() {
+    this.did.push('forgetExternalKey')
+    this.externalKey = null
+  }
+
+  async externalKeyState(): Promise<'missing' | 'empty' | 'present'> {
+    return this.externalKey === null ? 'missing' : this.externalKey === '' ? 'empty' : 'present'
+  }
+
+  async externalModels(url: string) {
+    this.externalAsked.push(url)
+    if (this.externalKey === null || this.externalListed === null) throw new Error('refused')
+    return { data: this.externalListed }
   }
 }

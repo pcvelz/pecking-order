@@ -8,9 +8,11 @@ type Answer = { status?: number; body?: unknown; text?: string } | 'refused' | '
 
 // A fake `$.http`: one answer per URL. A silent server rejects only after the
 // timeout the caller gave (30 s when none), which is added up in `waited`.
-function fake(answers: Record<string, Answer>) {
+function fake(answers: Record<string, Answer>, world: { key?: string | null } = {}) {
   const seen: string[] = []
   const state = { waited: 0 }
+  const files: Record<string, string> = {}
+  if (world.key != null) files['/home/u/.claude/pecking-order/external.key'] = world.key
   const $ = {
     http: {
       fetch: async (url: string, init?: { timeoutMs?: number }) => {
@@ -24,6 +26,15 @@ function fake(answers: Record<string, Answer>) {
         const status = answer.status ?? 200
         return { status, ok: status < 300, headers: {}, text: answer.text ?? JSON.stringify(answer.body) }
       },
+    },
+    fs: {
+      read: async (path: string) => {
+        if (!(path in files)) throw new Error(`ENOENT ${path}`)
+        return files[path]
+      },
+    },
+    env: {
+      get: async (name: string) => ({ HOME: '/home/u' })[name],
     },
   }
   return { $: $ as any, seen, state }
@@ -116,9 +127,49 @@ describe('listOffered', () => {
     expect(await listOffered(f.$, config(llama))).toEqual(['a', 'b', 'c'])
   })
 
-  test('null when the server cannot be reached', async () => {
+  test('null when the server cannot be reached and no external model is ready', async () => {
     expect(await listOffered(fake({ [V1]: 'refused' }).$, config(splash))).toBeNull()
     expect(await listOffered(fake({ [V1]: 'silent' }).$, config(splash))).toBeNull()
-    expect(await listOffered(fake({}).$, config({ kind: 'none', url: '' }))).toBeNull()
+    // no server configured: nothing is offered, but that is known, not silence
+    expect(await listOffered(fake({}).$, config({ kind: 'none', url: '' }))).toEqual([])
+  })
+})
+
+describe('listOffered with external models', () => {
+  const EXTERNAL: Config['external'] = { url: 'https://provider.test/api', keyFile: null }
+  const config = (external: Config['external'], server: Server = { kind: 'none', url: '' }): Config => ({
+    ...DEFAULT_CONFIG,
+    server,
+    external,
+    localModels: { a: model('one'), b: { ...model('two'), external: true }, c: { ...model('three'), external: true } },
+  })
+
+  test('a model counts as offered when its own provider is usable', async () => {
+    // local by the server's list, external by address and key
+    const f = fake({ [V1]: listing('one') }, { key: 'secret' })
+    expect(await listOffered(f.$, config(EXTERNAL, splash))).toEqual(['a', 'b', 'c'])
+    // no key file: only the local model
+    expect(await listOffered(fake({ [V1]: listing('one') }).$, config(EXTERNAL, splash))).toEqual(['a'])
+    // an empty key file counts as missing
+    expect(await listOffered(fake({ [V1]: listing('one') }, { key: '' }).$, config(EXTERNAL, splash))).toEqual(['a'])
+    // and so does one with only white space; a line break is a normal key
+    expect(await listOffered(fake({ [V1]: listing('one') }, { key: '\n ' }).$, config(EXTERNAL, splash))).toEqual(['a'])
+    expect(await listOffered(fake({ [V1]: listing('one') }, { key: 'test-key\n' }).$, config(EXTERNAL, splash))).toEqual(['a', 'b', 'c'])
+    // an address that is not allowed: the same
+    const http = { url: 'http://provider.test', keyFile: null }
+    expect(await listOffered(fake({ [V1]: listing('one') }, { key: 'secret' }).$, config(http, splash))).toEqual(['a'])
+  })
+
+  test('a silent local server with a ready external provider is not silence', async () => {
+    const f = fake({ [V1]: 'refused' }, { key: 'secret' })
+    expect(await listOffered(f.$, config(EXTERNAL, splash))).toEqual(['b', 'c'])
+    // without the external provider, a silent server is silence again
+    expect(await listOffered(f.$, config({ url: '', keyFile: null }, splash))).toBeNull()
+  })
+
+  test('the provider itself is never asked', async () => {
+    const f = fake({}, { key: 'secret' })
+    expect(await listOffered(f.$, config(EXTERNAL))).toEqual(['b', 'c'])
+    expect(f.seen).toEqual([])
   })
 })

@@ -3,12 +3,13 @@
 // two files with one name, a setting that forces a model).
 import type { EngineInterface } from 'claude-code'
 import { note } from './activity'
+import type { Here } from './config'
 import { loadConfig } from './files'
 import { notice, render } from './messages'
 import { decide, effortOf, familyOf, type Call, type SessionSwitch, type Typed } from './rules'
 
 // What the first judgement knew; null when there is nothing to check.
-export type Check = { call: Call; typed: Typed; sw: SessionSwitch; rule: string } | null
+export type Check = { call: Call; typed: Typed; sw: SessionSwitch; rule: string; here: Here | null } | null
 
 // Spawns that have not recorded their check yet: a first request can come before.
 const starting = new Set<Promise<void>>()
@@ -65,7 +66,7 @@ export async function checkStart(
       const lifted = real === first.call.family && first.rule === 'typedEffort'
       const decision = lifted
         ? null
-        : decide({ ...first.call, family: real, effort }, await loadConfig($), first.sw, first.typed)
+        : decide({ ...first.call, family: real, effort }, await loadConfig($), first.sw, first.typed, first.here)
       // "local" now means the switch changed in between: it was allowed when it started.
       if (decision?.verdict === 'block') {
         stopped = render(decision.message, decision.vars)

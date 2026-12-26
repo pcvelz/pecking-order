@@ -6,7 +6,7 @@ export type Effort = 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export type ProfileName = 'normal' | 'save'
 
-export type Row = { effort: Effort; local: string | null; lastLocal: string | null }
+export type Row = { effort: Effort; local: string | null; lastLocal: string | null; external?: string | null }
 
 export type Profile = { onlyLowerModels: boolean; blockForks: boolean; rows: Record<Family, Row> }
 
@@ -17,9 +17,13 @@ export type LocalModel = {
   loadsOnDemand: boolean
   nicknames: string[]
   runCommand: string | null
+  external?: boolean // a model of the external provider
+  onlyIn?: string[] // folders the model may run in; absent: everywhere, empty: nowhere
 }
 
 export type Server = { kind: 'none' | 'splash' | 'llamacpp'; url: string }
+
+export type External = { url: string; keyFile: string | null } // keyFile null: external.key beside the config
 
 export type Config = {
   version: 1
@@ -27,6 +31,7 @@ export type Config = {
   profiles: Record<ProfileName, Profile>
   allAgentsAt: number | null // milliseconds since 1970
   server: Server
+  external?: External
   localModels: Record<string, LocalModel>
   extraPhrases: { on: Record<string, string>; off: string[] }
   keepOnClaude?: string[] // agent types that are never sent to a local model
@@ -35,6 +40,8 @@ export type Config = {
 
 export type MessageKey =
   | 'localRoute'
+  | 'externalRoute'
+  | 'externalNotReady'
   | 'sessionSwitch'
   | 'serverDown'
   | 'modelMissing'
@@ -59,6 +66,12 @@ export type HelpKey =
   | 'effortNone'
   | 'localBox'
   | 'localMissing'
+  | 'externalProvider'
+  | 'externalAddress'
+  | 'externalKey'
+  | 'externalModels'
+  | 'externalBox'
+  | 'externalMissing'
   | 'usage'
   | 'activity'
   | 'gateStatus'
@@ -79,3 +92,5 @@ export type LocalResult =
   | { kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
   | { kind: 'down' }
   | { kind: 'missing' }
+  // The external provider cannot be used: which of the address and the key file is wrong.
+  | { kind: 'notReady'; address: boolean; key: boolean }
