@@ -167,6 +167,24 @@ describe('Limits tab', () => {
     expect(box('Haiku', 'Qwen4')).toBeTruthy()
   })
 
+  it('the list of the server, kept in passing, reports no failed save the person never asked for', async () => {
+    const backend = new FakeBackend(sample())
+    let answer = () => {}
+    const list = backend.getJson.bind(backend)
+    backend.getJson = async (url, timeoutMs) => {
+      await new Promise<void>((done) => (answer = done))
+      return list(url, timeoutMs)
+    }
+    await open(backend)
+    backend.file = '{ broken'
+    backend.touch()
+    await screen.findByRole('alert')
+    answer()
+    await connected()
+    await new Promise((done) => setTimeout(done, 50))
+    expect(screen.getByRole('alert').textContent).toBe('config.json cannot be read. The last good settings are shown.')
+  })
+
   it('a checkbox changes the profile in use, also right after a switch of profile', async () => {
     const backend = new FakeBackend(sample({ profile: 'save' }))
     const user = await open(backend)

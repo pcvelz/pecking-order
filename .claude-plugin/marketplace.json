@@ -6,7 +6,7 @@
       "name": "pecking-order",
       "source": "./mod",
       "description": "Decides which subagents may run, at what effort, and which of them run on a local model.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "author": { "name": "pcvelz" },
       "license": "MIT"
     }

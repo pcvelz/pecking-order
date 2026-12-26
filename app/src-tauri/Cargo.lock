@@ -2333,7 +2333,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pecking-order"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "serde",

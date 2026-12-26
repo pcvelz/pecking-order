@@ -63,7 +63,7 @@ function useConfig(backend: Backend) {
 function useServer(
   backend: Backend,
   config: Config | undefined,
-  apply: (plan: Plan) => Promise<Outcome>,
+  keep: (plan: Plan) => Promise<void>,
 ): ServerState & { refreshIfOld: () => void } {
   const kind = config?.server.kind ?? 'none'
   const url = config?.server.url ?? ''
@@ -88,11 +88,11 @@ function useServer(
       setAnswered({ key: `${asked.server.kind} ${asked.server.url}`, listed })
       if (listed) {
         // models seen once stay in the file
-        void apply((c) => (c.server.kind === asked.server.kind && c.server.url === asked.server.url ? remember(c, listed) : null))
+        void keep((c) => (c.server.kind === asked.server.kind && c.server.url === asked.server.url ? remember(c, listed) : null))
       }
       return listed
     })
-  }, [backend, apply])
+  }, [backend, keep])
 
   // on start and when the provider or the address changes, not in a loop
   React.useEffect(() => ask(), [ask, key])
@@ -183,6 +183,14 @@ export function App({ backend }: { backend: Backend }) {
     },
     [write, reload],
   )
+  // Saved in passing, not asked for by a click: a failure is not worth a message, the next answer tries again.
+  const keep = React.useCallback(
+    async (plan: Plan) => {
+      await write(plan)
+      await reload()
+    },
+    [write, reload],
+  )
 
   React.useEffect(() => {
     let stop: (() => void) | undefined
@@ -202,7 +210,7 @@ export function App({ backend }: { backend: Backend }) {
     }
   }, [backend, reload])
 
-  const server = useServer(backend, state?.config, apply)
+  const server = useServer(backend, state?.config, keep)
   const external = useExternal(backend, state?.config)
 
   // The app stays in the menu bar for days: ask the server again when the panel opens.

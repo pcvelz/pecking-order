@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pecking Order",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.pcvelz.pecking-order",
   "build": {
     "frontendDist": "../dist",
@@ -35,6 +35,13 @@
   "bundle": {
     "active": true,
     "targets": ["app", "nsis", "deb"],
+    "macOS": { "signingIdentity": "-" },
+    "publisher": "pcvelz",
+    "homepage": "https://github.com/pcvelz/pecking-order",
+    "license": "MIT",
+    "category": "DeveloperTool",
+    "shortDescription": "Decides which Claude model may start which subagent",
+    "longDescription": "The menu of Pecking Order, a Claude Code plugin that checks each subagent before it starts: which model, at what effort, on Claude, on your own local model or on an external provider.",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }

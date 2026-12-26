@@ -227,3 +227,25 @@ test('generated contracts are in sync', async () => {
   assert.deepEqual(generated.FAMILY_LABEL, json('shared/labels.json').family)
   assert.deepEqual(generated.SERVER_LABEL, json('shared/labels.json').server)
 })
+
+// Claude Code updates an installed plugin only when its version changes, and the release is named after it.
+test('one version everywhere', () => {
+  const version = json('mod/.claude-plugin/plugin.json').version
+  assert.match(version, /^\d+\.\d+\.\d+$/)
+  assert.equal(json('.claude-plugin/marketplace.json').plugins[0].version, version)
+  for (const path of ['package.json', 'app/package.json', 'app/src-tauri/tauri.conf.json']) {
+    assert.equal(json(path).version, version, path)
+  }
+  for (const path of ['package-lock.json', 'app/package-lock.json']) {
+    assert.equal(json(path).version, version, path)
+    assert.equal(json(path).packages[''].version, version, path)
+  }
+  for (const path of ['app/src-tauri/Cargo.toml', 'app/src-tauri/Cargo.lock']) {
+    assert.equal(text(path).match(/name = "pecking-order"\nversion = "([^"]*)"/)?.[1], version, path)
+  }
+})
+
+// Without a signature over the whole app, macOS calls a downloaded one damaged.
+test('the macOS app is signed as a whole', () => {
+  assert.equal(json('app/src-tauri/tauri.conf.json').bundle.macOS.signingIdentity, '-')
+})
