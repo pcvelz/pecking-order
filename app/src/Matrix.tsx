@@ -237,7 +237,7 @@ export function Matrix({
   )
 
   return (
-    <div data-testid="matrix-scroll" className="overflow-x-auto scroll-pl-[226px]">
+    <div data-testid="matrix-scroll" className={cn('scroll-pl-[226px]', count > FIT ? 'overflow-x-auto' : 'overflow-hidden')}>
       <div className={cn('flex flex-col', anyHalf ? 'min-w-full w-max' : 'w-max')}>
         <div className="flex text-[11px]">
           <div className={fixed}>

@@ -215,8 +215,7 @@ pub fn fit(window: WebviewWindow, width: f64, height: f64) {
 }
 
 fn set_size(window: &WebviewWindow, width: f64, height: f64) {
-    // No smallest or largest size beside it: on Linux a window manager can still hold the limits of
-    // the size before, and then the panel does not shrink. Without a border nobody drags its size.
+    // Without a border nobody drags its size, so it needs no smallest or largest size.
     let _ = window.set_size(LogicalSize::new(width, height));
 }
 
@@ -290,8 +289,10 @@ pub fn build(app: &mut App) -> tauri::Result<()> {
     }
 
     let window = app.get_webview_window(LABEL).expect("the panel");
-    #[cfg(target_os = "linux")]
-    window.set_resizable(true)?;
+    // tauri.conf.json says resizable for Linux: GTK never shrinks a fixed window, and the setting
+    // there is applied once more when the window first appears.
+    #[cfg(not(target_os = "linux"))]
+    window.set_resizable(false)?;
     let panel = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(false) if !pinned() => close(&panel),
