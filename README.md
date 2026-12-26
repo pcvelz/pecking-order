@@ -15,6 +15,8 @@ A plugin that checks each subagent before it starts, and a small menu in the men
 
 ---
 
+> **Alpha.** Settings and texts can still change. There is no download of the menu yet. To build it, install [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the [system packages for Tauri](https://v2.tauri.app/start/prerequisites/), then run `npm ci` and `npm run tauri build` in the `app` folder. The plugin works without the menu.
+
 Pecking Order is for people who use Claude Code and want to decide what their subagents cost: spend freely early in a usage window and save later, by changing one setting. It checks every subagent before it starts. One that breaks a rule is blocked, and the message says what to do instead.
 
 The limits apply as soon as you install it, before you set anything up: a subagent must use a lower model than its caller, forks are blocked, there are no Fable subagents, Opus subagents run at low effort at most, and Sonnet and Haiku at medium.

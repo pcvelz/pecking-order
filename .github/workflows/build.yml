@@ -1,6 +1,6 @@
 name: build
 
-# The repo is private and macOS minutes are expensive: by hand, or when the window changes on dev.
+# Three systems take long to build: by hand, or when the menu changes on dev.
 on:
   workflow_dispatch:
   push:
