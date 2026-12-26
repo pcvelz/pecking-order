@@ -98,14 +98,21 @@ describe('rule 3: the session switch', () => {
     expect(verdict(run({}, {}, sw, config(c => (c.server = { kind: 'none', url: '' }))))).toBe('allow')
   })
 
-  test('a typed family still meets the row route', () => {
-    expect(verdict(run({ family: 'haiku' }, { families: ['haiku'] }, sw, haikuLocal))).toBe('local:row:qwen4')
+  test('a typed family passes the row as well', () => {
+    expect(verdict(run({ family: 'haiku' }, { families: ['haiku'] }, sw, haikuLocal))).toBe('allow')
   })
 })
 
 describe('rule 4: the row', () => {
   test('sends to the local model, before the Claude rules', () => {
     expect(verdict(run({ caller: 'haiku', effort: 'max' }, {}, null, haikuLocal))).toBe('local:row:qwen4')
+  })
+
+  test('a typed family runs on Claude for that message, within the effort of the row', () => {
+    const typed = { families: ['haiku' as const] }
+    expect(verdict(run({ effort: 'medium' }, typed, null, haikuLocal))).toBe('allow')
+    expect(verdict(run({ effort: 'high' }, typed, null, haikuLocal))).toBe('effortTooHigh')
+    expect(verdict(run({ effort: 'medium' }, { families: ['opus'] }, null, haikuLocal))).toBe('local:row:qwen4')
   })
 
   test('is off while the switch says claude: judged by the effort of the row', () => {

@@ -82,9 +82,9 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   // 3. The session switch.
   if (!kept && target !== null && target !== 'claude' && !named) return { verdict: 'local', via: 'switch', model: target }
 
-  // 4. The row's local model.
+  // 4. The row's local model, unless the person asked for this Claude model by name.
   const row = profile.rows[family]
-  if (!kept && row.local !== null && target !== 'claude' && config.server.kind !== 'none') {
+  if (!kept && !named && row.local !== null && target !== 'claude' && config.server.kind !== 'none') {
     return { verdict: 'local', via: 'row', model: row.local }
   }
 

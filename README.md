@@ -117,7 +117,7 @@ The panel has one row per Claude model and one active box per row: the highest e
 
 Here Haiku subagents run on the local model Qwen4. The greyed-out box `[-]` is the Claude setting it remembers.
 
-A row set to a local model is outside the lower-model and effort limits: its subagents run locally whatever the caller or the effort, and typing an effort changes nothing there.
+A row set to a local model is outside the lower-model and effort limits: its subagents run locally whatever the caller or the effort, and typing an effort changes nothing there. Typing the Claude model's name does: for that message its subagents run on Claude.
 
 The same texts as in the table below show in the panel when you hover over a control.
 
@@ -146,7 +146,7 @@ The same texts as in the table below show in the panel when you hover over a con
 
 What you type changes the limits for that one prompt:
 
-- **A model's name**, for example "fable" or "opus", lets that model through the lower-model rule. A model set to none is then allowed up to low effort.
+- **A model's name**, for example "fable" or "opus", lets that model through the lower-model rule. A model set to none is then allowed up to low effort, and one set to a local model runs on Claude, within the effort of its greyed-out box.
 - **An effort**, such as "opus high" or "effort: high", fixes the level: the subagent must run at exactly that level, so a lower or a higher call is blocked. The level may be above the row's limit. "max" never counts, and naming more than one level fixes nothing.
 - **"fork" or "forked"** allows a fork.
 
