@@ -179,6 +179,8 @@ What you type changes the limits for that one prompt:
 
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
 
+If a script of your own types into a session, let its message start with `[dm]`. Such a message allows nothing and switches nothing, and what you typed before it still counts.
+
 Also good to know:
 
 - A session that itself runs on a local or external model is not limited, and its own subagents are not routed again.

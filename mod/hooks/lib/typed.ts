@@ -27,6 +27,9 @@ const OWN_TEXT: RegExp[] = [...Object.values(MESSAGES), ...Object.values(NOTICES
   }),
 )
 
+// A script that types into the session marks its line with [dm]: nobody typed that.
+export const automatic = (text: string): boolean => /^\s*\[dm\](?=\s|$)/i.test(text)
+
 const PASTED = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content[^>]*>|$)/gi
 
 // What the person typed: without pasted blocks and without copies of our own block messages.

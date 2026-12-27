@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { MESSAGES } from './generated/contracts'
 import { render } from './lib/messages'
-import { cleanTyped, readTyped } from './lib/typed'
+import { automatic, cleanTyped, readTyped } from './lib/typed'
 import type { MessageKey } from './lib/types'
 
 describe('effort words', () => {
@@ -122,6 +122,13 @@ describe('families and fork', () => {
     expect(readTyped('not sonnet, use opus').families).toEqual(['opus'])
     expect(readTyped("don't use opus for the tests. Opus may do the review").families).toEqual(['opus'])
     expect(readTyped('can you fork this?').fork).toBe(true)
+  })
+})
+
+describe('automatic', () => {
+  test('only a message that starts with the marker', () => {
+    for (const text of ['[dm] ping', '  [dm] ping\nuse fable', '[DM] ping', '[dm]']) expect(automatic(text), text).toBe(true)
+    for (const text of ['use fable [dm]', 'use fable\n[dm] ping', '[dm]x', 'dm ping', '']) expect(automatic(text), text).toBe(false)
   })
 })
 

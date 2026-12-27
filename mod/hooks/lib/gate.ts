@@ -9,7 +9,7 @@ import { parsePhrase, planAll } from './phrases'
 import { activeSwitch, decide, effortOf, familyOf, isLocalSession, isOurRun, type Call, type SessionSwitch, type Typed } from './rules'
 import { listOffered } from './server'
 import type { Check } from './start'
-import { cleanTyped, readTyped } from './typed'
+import { automatic, cleanTyped, readTyped } from './typed'
 import type { Config, Family } from './types'
 
 export type SessionRecord = { typed: Typed; sw: SessionSwitch; seenAt: number }
@@ -137,8 +137,10 @@ async function dropOld($: EngineInterface, now: number): Promise<void> {
   }
 }
 
-// A message the person typed: its words, and the phrase in it.
+// A message the person typed: its words, and the phrase in it. An automatic line changes
+// nothing: what the person typed before it still holds.
 export async function typedMessage($: EngineInterface, raw: string, origin: string): Promise<void> {
+  if (automatic(raw)) return
   const config = await resolvedConfig($, await loadConfig($))
   const text = cleanTyped(raw)
   const phrase = parsePhrase(text, config.localModels, config.extraPhrases)

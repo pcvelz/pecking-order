@@ -334,6 +334,21 @@ describe('the Agent tool', () => {
     expect((await agent($, { model: 'fable' })).deny).toMatch('not Fable')
   })
 
+  test('an automatic line takes nothing away and gives nothing', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-opus-5-5')
+    await type($, 'dispatch fable high')
+    await type($, '[dm] Cache warm ping (away mode)')
+    expect((await agent($, { model: 'fable', effort: 'high' })).deny).toBeUndefined()
+    await type($, 'carry on')
+    await type($, '[dm] dispatch fable high')
+    expect((await agent($, { model: 'fable', effort: 'high' })).deny).toMatch('not Fable')
+    await type($, '[dm] all agents on qwen4')
+    await type($, '[dm] agents on qwen4')
+    expect(w.toasts).toEqual([])
+    expect(w.saved()).toEqual(config())
+  })
+
   test('an error inside the gate blocks', async ($, on) => {
     const w = world(on, {
       cwd: () => {
