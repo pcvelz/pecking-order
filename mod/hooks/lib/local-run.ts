@@ -205,7 +205,13 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
       API_TIMEOUT_MS: '86400000',
       CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
       CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
-      ...(size > 0 ? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(size) } : {}),
+      // Only a paid Claude session is ever routed here (a local one is left alone),
+      // and it waits with its prompt cache running out: a queue in front of the
+      // server can serve this run first. Without the mark it counts as local work.
+      // It also takes the place of the paid session's own headers: those may hold
+      // a login, and neither the server nor this file should get them.
+      ANTHROPIC_CUSTOM_HEADERS: 'X-Claude-Code-Root-Provider: anthropic',
+      ...(size > 0? { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(size) } : {}),
     }
     settings = { env, ...(permissions ? { permissions } : {}) }
   }
