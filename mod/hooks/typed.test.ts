@@ -70,6 +70,16 @@ describe('effort words', () => {
     ['a clause boundary before it still forces', 'when that is done, use high effort', 'high'],
     ['empty text', '', null],
     ['no word', 'dispatch haiku agent', null],
+    ['the sentence goes on after the level', 'please dispatch fable high to really work on this', 'high'],
+    ['and after a start verb', 'dispatch fable high and let it trim the PR', 'high'],
+    ['a fable high on this one', 'use a fable high on this one', 'high'],
+    ['fable high to trim it', 'fable high to trim it', 'high'],
+    ["a quote with 'fable high' in a sentence", "if the last prompt says 'fable high' that you can dispatch it", 'high'],
+    ['a negated carry-on forces nothing', "don't dispatch fable high to do this", null],
+    ['a questioned carry-on forces nothing', 'why was fable high to be blocked', null],
+    ['to then a second level stays unclear', 'haiku medium to high', null],
+    ['a level list does not become a carry-on', 'dispatch fable high or low', null],
+    ['max stays no carrier', 'dispatch fable max to do it', null],
   ]
 
   for (const [name, text, expected] of table) {
@@ -102,6 +112,10 @@ describe('families and fork', () => {
     expect(readTyped('never use Opus here').families).toEqual([])
     expect(readTyped('do this without a fork, and not on fable').fork).toBe(false)
     expect(readTyped('do this without a fork, and not on fable').families).toEqual([])
+  })
+
+  test('a family without a level forces nothing', () => {
+    expect(readTyped('dispatch fable to do this')).toEqual({ fork: false, families: ['fable'], effort: null })
   })
 
   test('the refusal holds for its own clause only', () => {
