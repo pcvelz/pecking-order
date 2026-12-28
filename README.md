@@ -342,6 +342,10 @@ Type one of these anywhere in a message. "qwen4" stands for the short name of on
 |-------|-------|--------|
 | `agents on qwen4` | this session | All subagents go to that local model. |
 | `agents on claude` | this session | Local is off, including the local boxes in the table. |
+| `back to claude`, `use only claude` | this session | Same as `agents on claude`. |
+| `ignore <model>` | this session | Drops a local or external switch for this session and goes back to Claude. |
+| `stop blocking subagents`, `stop blocking agents` | this session | Stops Pecking Order refusing subagents in this session. The status line says so. |
+| `resume blocking subagents`, `block subagents again` | this session | Turns Pecking Order blocks back on for this session. |
 | `all agents on qwen4` | saved, every session | The same as clicking Qwen4 on all four rows. |
 | `all agents on claude` | saved, every session | The same as clicking the remembered Claude box on all four rows. |
 | `all agents on save`, `all agents on normal` | saved, every session | Switches the profile. |

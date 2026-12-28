@@ -204,6 +204,34 @@ describe('the Agent tool', () => {
     expect(w.activity()).toEqual([])
   })
 
+  test('stop blocking subagents lifts blocks for this session until turned back on', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { model: 'fable' })).deny).toBeDefined()
+
+    await type($, 'stop blocking subagents')
+    expect(w.statuses.at(-1)).toContain('blocking off')
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+    // a later ordinary message keeps the session unblocked
+    await type($, 'go on with the next part')
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+
+    await type($, 'block subagents again')
+    expect((await agent($, { model: 'fable' })).deny).toBeDefined()
+  })
+
+  test('stop blocking agents also lifts a known local caller row block', async ($, on) => {
+    const w = world(on, { env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' } })
+    await step($, 'q4')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeDefined()
+
+    await type($, 'stop blocking agents')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeUndefined()
+
+    await type($, 'resume blocking subagents')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeDefined()
+  })
+
   test('a blocked call gets the message and is noted', async ($, on) => {
     const w = world(on)
     await step($, 'claude-sonnet-5-6')

@@ -642,6 +642,17 @@ describe('rule 1: a caller that is one of the configured models', () => {
     })
   })
 
+  test('unblock=true lifts every block, including caller rows and Claude limits', () => {
+    expect(decide(call({ family: 'fable', effort: 'high' }), config(), null, NOTHING, null, true)).toEqual({
+      verdict: 'allow',
+      rule: 'unblockSession',
+    })
+    expect(decide(call({ ...local, target: 'claude-sonnet-5-6' }), config(), null, NOTHING, null, true)).toEqual({
+      verdict: 'allow',
+      rule: 'unblockSession',
+    })
+  })
+
   test('models: [] means no targets at all, not the defaults', () => {
     const c = config(c => {
       c.callers = { qwen4: { claude: [], models: [] } }

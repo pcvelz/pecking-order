@@ -5,6 +5,9 @@ import type { Config, Family, LocalResult, MessageKey } from './types'
 export const NOTICES = {
   sessionLocal: 'This session: all subagents go to {model}.',
   sessionClaude: 'This session: local subagents are off.',
+  sessionUnblock: 'This session: Pecking Order blocks are off.',
+  sessionBlockRestored: 'This session: Pecking Order blocks are on again.',
+  statusUnblock: 'Subagents: blocking off (this session). Type "block subagents again" to undo.',
   statusLocal: 'Subagents: {model} (this session). Type "agents on claude" to undo.',
   statusClaude: 'Subagents: Claude only (this session). Type "agents on <model>" to switch.',
   ambiguous: 'That name matches more than one model: {models}. Nothing changed.',
@@ -102,7 +105,8 @@ export function hostOf(url: string): string {
   }
 }
 
-export function statusText(config: Config, target: string | null): string | undefined {
+export function statusText(config: Config, target: string | null, unblock = false): string | undefined {
+  if (unblock) return notice('statusUnblock')
   if (target === null) return undefined
   return target === 'claude' ? notice('statusClaude') : notice('statusLocal', { model: titleOf(config, target) })
 }

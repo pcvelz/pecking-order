@@ -168,7 +168,10 @@ export function nextRoute(config: Config, family: Family, sw: SessionSwitch, her
 
 // The rules in the order of the design: the first that matches decides.
 // `here` is where the session runs: the folder rule is checked against it.
-export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed, here: Here | null = null): Decision {
+export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed, here: Here | null = null, unblock = false): Decision {
+  // 0. The person typed a stop-blocking phrase in this session: nothing is refused here.
+  if (unblock) return allow('unblockSession')
+
   // 1. The session itself runs a local model. A caller that is one of the
   //    configured models is judged against its caller row; one that cannot be
   //    matched keeps the exemption, whatever it runs.

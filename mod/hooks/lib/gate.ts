@@ -12,7 +12,7 @@ import type { Check } from './start'
 import { automatic, cleanTyped, readTyped } from './typed'
 import type { Config, Family } from './types'
 
-export type SessionRecord = { typed: Typed; sw: SessionSwitch; seenAt: number }
+export type SessionRecord = { typed: Typed; sw: SessionSwitch; seenAt: number; unblock?: boolean }
 
 const KEPT_MS = 30 * 86_400_000
 const NOTHING_TYPED: Typed = { fork: false, families: [], effort: null }
@@ -119,11 +119,11 @@ export async function judge(
   const record = await sessionRecord($)
   const here = await collectHere($)
   const judged = await resolvedConfig($, config)
-  const decision = decide(call, judged, record?.sw ?? null, record?.typed ?? NOTHING_TYPED, here)
+  const decision = decide(call, judged, record?.sw ?? null, record?.typed ?? NOTHING_TYPED, here, record?.unblock ?? false)
   const family: Family = call.family ?? call.caller ?? 'fable'
   // What the second judgement needs; a fork that passed skips the rules there too.
   const check: Check =
-    decision.verdict !== 'allow' || ['fork', 'proactiveFork', 'localSession'].includes(decision.rule)
+    decision.verdict !== 'allow' || ['fork', 'proactiveFork', 'localSession', 'unblockSession'].includes(decision.rule)
       ? null
       : { call, typed: record?.typed ?? NOTHING_TYPED, sw: record?.sw ?? null, rule: decision.rule, here }
   return { config: judged, cwd, decision, family, effort: call.effort, check }
@@ -132,7 +132,7 @@ export async function judge(
 export async function showStatus($: EngineInterface): Promise<void> {
   const config = await loadConfig($)
   const record = await sessionRecord($)
-  $.ui.status(statusText(config, activeSwitch(record?.sw ?? null, config)))
+  $.ui.status(statusText(config, activeSwitch(record?.sw ?? null, config), record?.unblock ?? false))
 }
 
 async function dropOld($: EngineInterface, now: number): Promise<void> {
@@ -153,11 +153,15 @@ export async function typedMessage($: EngineInterface, raw: string, origin: stri
   const now = await $.clock.now()
   await dropOld($, now)
 
-  let sw = (await sessionRecord($))?.sw ?? null
+  const previous = await sessionRecord($)
+  let sw = previous?.sw ?? null
+  let unblock = previous?.unblock ?? false
   let target: string | null = null
   let lifted = '' // a folder rule lifted, by the person's own typing, for this model
   let refused = false // a model asked for while its provider is not there
-  if (phrase !== null && 'scope' in phrase && phrase.scope === 'session' && typeof phrase.target !== 'string') {
+  if (phrase !== null && 'unblock' in phrase) {
+    unblock = phrase.unblock
+  } else if (phrase !== null && 'scope' in phrase && phrase.scope === 'session' && 'target' in phrase && typeof phrase.target !== 'string') {
     const key = phrase.target.model
     const model = config.localModels[key]
     refused = !modelRoutable(config, key)
@@ -170,12 +174,16 @@ export async function typedMessage($: EngineInterface, raw: string, origin: stri
       target = key
       sw = { target, at: now, ...(origin === 'sdk' ? { lift: false } : {}) }
     }
-  } else if (phrase !== null && 'scope' in phrase && phrase.scope === 'session') {
+  } else if (phrase !== null && 'scope' in phrase && phrase.scope === 'session' && 'target' in phrase) {
     target = typeof phrase.target === 'string' ? phrase.target : null
     if (target !== null) sw = { target, at: now, ...(origin === 'sdk' ? { lift: false } : {}) }
   }
-  const record: SessionRecord = { typed: readTyped(text), sw, seenAt: now }
+  const record: SessionRecord = { typed: readTyped(text), sw, seenAt: now, ...(unblock ? { unblock: true } : {}) }
   await $.store.set(`session.${await $.session.id()}`, record)
+
+  if (phrase !== null && 'unblock' in phrase) {
+    $.ui.toast(notice(phrase.unblock ? 'sessionUnblock' : 'sessionBlockRestored'))
+  }
 
   if (target !== null) $.ui.toast(sessionNotice(config, target))
   if (target !== null && target !== 'claude') {
