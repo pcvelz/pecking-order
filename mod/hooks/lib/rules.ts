@@ -178,7 +178,7 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   if (call.callerIsLocal) {
     const key = call.callerKey
     if (key === undefined || key === null || !Object.hasOwn(config.localModels, key)) return allow('localSession')
-    return decideAsCaller(call, config, key, here)
+    return decideAsCaller(call, config, key, here, typed)
   }
 
   const profile = config.profiles[config.profile]
@@ -250,7 +250,13 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
 // governed by the models list. An explicit model id or key names its target;
 // an explicit Claude model id is a real Claude call, governed by the claude
 // list. Everything else is refused: it is neither known nor own-kind.
-function decideAsCaller(call: Call, config: Config, key: string, here: Here | null): Decision {
+function decideAsCaller(call: Call, config: Config, key: string, here: Here | null, typed: Typed): Decision {
+  // Block forks holds here too: a fork on the caller's own model is not exempt.
+  const profile = config.profiles[config.profile]
+  if (call.type === 'fork' && profile.blockForks && !typed.fork) {
+    if (call.isMain && (call.name ?? '').startsWith('proactive-')) return allow('proactiveFork')
+    return block('fork')
+  }
   const row = callerRowFor(config, key)
   const title = config.localModels[key]!.title
   const targetTitle = (modelKey: string) => (Object.hasOwn(config.localModels, modelKey) ? config.localModels[modelKey]!.title : modelKey)

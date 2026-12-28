@@ -162,6 +162,9 @@ describe('parsePhrase', () => {
   test('built-in phrases back to claude and ignore <model> switch the session to claude', () => {
     expect(parse('back to claude')).toEqual(session('claude'))
     expect(parse('use only claude')).toEqual(session('claude'))
+    expect(parse('plain claude')).toEqual(session('claude'))
+    expect(parse('local off')).toEqual(session('claude'))
+    expect(parse('please local off now')).toEqual(session('claude'))
     expect(parse('Use only Claude, please')).toEqual(session('claude'))
     expect(parse('Back to Claude, please.')).toEqual(session('claude'))
     expect(parse("don't back to claude")).toBeNull()

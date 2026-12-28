@@ -103,7 +103,7 @@ export function parsePhrase(text: string, models: Record<string, LocalModel>, ex
   }
 
   // Built-in phrases back to Claude for this session; they need no custom config.
-  for (const match of text.matchAll(new RegExp(`${START}(?:(?:back\\s+to)|(?:use\\s+only))\\s+claude${END}`, 'giu'))) {
+  for (const match of text.matchAll(new RegExp(`${START}(?:(?:(?:back\\s+to|use\\s+only)\\s+claude)|plain\\s+claude|local\\s+off)${END}`, 'giu'))) {
     const rest = text.slice(match.index + match[0].length)
     const ends = /^[^\s\p{L}\p{N}]/u.test(rest) || endsWell(lineFrom(rest))
     add(match.index, ends && instructed(text, match.index, true) ? { scope: 'session', target: 'claude' } : { unclear: true })

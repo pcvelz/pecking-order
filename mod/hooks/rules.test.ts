@@ -653,6 +653,18 @@ describe('rule 1: a caller that is one of the configured models', () => {
     })
   })
 
+  test('Block forks also holds for a local or external caller, and typing fork lifts it once', () => {
+    const forkCall = call({ ...local, type: 'fork', target: null })
+    expect(decide(forkCall, both, null, NOTHING)).toEqual({ verdict: 'block', message: 'fork', vars: {} })
+    expect(decide(forkCall, both, null, { ...NOTHING, fork: true })).toEqual({ verdict: 'allow', rule: 'callerSelf' })
+    const openForks = config(c => {
+      c.localModels = both.localModels
+      c.external = both.external
+      c.profiles.normal.blockForks = false
+    })
+    expect(decide(forkCall, openForks, null, NOTHING)).toEqual({ verdict: 'allow', rule: 'callerSelf' })
+  })
+
   test('models: [] means no targets at all, not the defaults', () => {
     const c = config(c => {
       c.callers = { qwen4: { claude: [], models: [] } }
