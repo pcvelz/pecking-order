@@ -6,7 +6,7 @@ import { mayRunHere, modelRoutable, externalOn, type Here } from './config'
 import { changeConfig, loadConfig } from './files'
 import { notice, sessionNotice, statusText, titleOf } from './messages'
 import { parsePhrase, planAll } from './phrases'
-import { activeSwitch, decide, effortOf, familyOf, isLocalSession, isOurRun, type Call, type SessionSwitch, type Typed } from './rules'
+import { activeSwitch, callerKeyOf, decide, effortOf, familyOf, isLocalSession, isOurRun, type Call, type SessionSwitch, type Typed } from './rules'
 import { listOffered } from './server'
 import type { Check } from './start'
 import { automatic, cleanTyped, readTyped } from './typed'
@@ -100,11 +100,17 @@ export async function judge(
   const sessionModel = main?.model ?? (await $.session.model())
 
   const caller = familyOf(callerModel)
+  const callerIsLocal = (await isLocalSession(sessionModel, await $.env.get('ANTHROPIC_BASE_URL'))) || (await isOurRun($))
+  // Which of the configured models the local caller runs as: its own mark, else
+  // its reported model. Not one of them: the localSession exemption holds.
+  const callerKey = callerIsLocal ? await callerKeyOf($, config, callerModel, sessionModel) : null
   const call: Call = {
     via: ask.via,
     isMain: !ask.agentId,
     caller,
-    callerIsLocal: (await isLocalSession(sessionModel, await $.env.get('ANTHROPIC_BASE_URL'))) || (await isOurRun($)),
+    callerIsLocal,
+    callerKey,
+    target: model ?? found?.model ?? null,
     family: model ? (familyOf(model) ?? caller) : (found?.model ?? caller),
     effort: effortOf(ask.effort) ?? found?.effort ?? effortOf(loop?.effort),
     type: ask.type,

@@ -1,6 +1,6 @@
 import { FAMILY_LABEL } from '../generated/contracts'
 import type { Config, Effort, Family, MessageKey } from './types'
-import { EFFORTS, FAMILIES, anyProvider, externalOn, mayRunHere, modelRoutable, type Here } from './config'
+import { EFFORTS, FAMILIES, anyProvider, callerRowFor, externalOn, mayRunHere, modelRoutable, type Here } from './config'
 
 export type SessionSwitch = { target: string; at: number; lift?: boolean } | null // target: a localModels key, or 'claude'
 export type Typed = { fork: boolean; families: Family[]; effort: Effort | null }
@@ -9,6 +9,13 @@ export type Call = {
   isMain: boolean
   caller: Family | null
   callerIsLocal: boolean
+  // Which localModels key the local caller runs as; null/undefined when it
+  // could not be matched (then the localSession exemption holds).
+  callerKey?: string | null
+  // The model the call asks for, as it stands: a bare family name, a model id
+  // or key, or null when the call names none. Distinguishes "a subagent on the
+  // caller's own model" from "an explicit Claude model".
+  target?: string | null
   family: Family | null
   effort: Effort | null
   type: string | null
@@ -48,6 +55,39 @@ export function isLocalSession(model: string, baseUrl: string | undefined): bool
 // foreign host (an external provider) is not limited and not routed again.
 export function isOurRun($: { env: { get(name: string): Promise<string | undefined> } }): Promise<boolean> {
   return $.env.get('PECKING_ORDER_RUN').then((value) => value === '1')
+}
+
+// A run names the localModels key it runs as; older runs are recognised by
+// their model. Read by the gate (judge, old commands) and set by local-run.ts.
+export const CALLER_KEY_ENV = 'PECKING_ORDER_CALLER_KEY'
+
+// Which localModels key a local session runs as. The run's own mark wins; a
+// run started before it existed is matched by the model it reports (its own
+// model id is in ANTHROPIC_DEFAULT_HAIKU_MODEL there) or by its caller or
+// session model, against keys, ids and nicknames. null: not one of them.
+export async function callerKeyOf(
+  $: { env: { get(name: string): Promise<string | undefined> } },
+  config: Config,
+  ...models: (string | undefined)[]
+): Promise<string | null> {
+  const marked = await $.env.get('PECKING_ORDER_CALLER_KEY')
+  if (marked !== undefined && Object.hasOwn(config.localModels, marked)) return marked
+  const own = await $.env.get('ANTHROPIC_DEFAULT_HAIKU_MODEL')
+  for (const name of [own, ...models]) {
+    if (!name) continue
+    for (const [key, model] of Object.entries(config.localModels)) {
+      if (name === key || name === model.id || model.nicknames.includes(name)) return key
+    }
+  }
+  return null
+}
+
+// The localModels key a name stands for: the key itself, a model id or a nickname.
+function modelKeyFor(config: Config, name: string): string | null {
+  for (const [key, model] of Object.entries(config.localModels)) {
+    if (name === key || name === model.id || model.nicknames.includes(name)) return key
+  }
+  return null
 }
 
 // The switch counts unless an "all agents on" phrase came after it, or the
@@ -129,8 +169,14 @@ export function nextRoute(config: Config, family: Family, sw: SessionSwitch, her
 // The rules in the order of the design: the first that matches decides.
 // `here` is where the session runs: the folder rule is checked against it.
 export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typed, here: Here | null = null): Decision {
-  // 1. The session itself runs a local model.
-  if (call.callerIsLocal) return allow('localSession')
+  // 1. The session itself runs a local model. A caller that is one of the
+  //    configured models is judged against its caller row; one that cannot be
+  //    matched keeps the exemption, whatever it runs.
+  if (call.callerIsLocal) {
+    const key = call.callerKey
+    if (key === undefined || key === null || !Object.hasOwn(config.localModels, key)) return allow('localSession')
+    return decideAsCaller(call, config, key, here)
+  }
 
   const profile = config.profiles[config.profile]
 
@@ -193,4 +239,45 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
     return block('effortTooHigh', { family: FAMILY_LABEL[family], max, asked: call.effort })
   }
   return allow('ok')
+}
+
+// Rule 1 for a caller that is one of the configured models: what may it reach?
+// A local run maps every ANTHROPIC_DEFAULT_*_MODEL to its own model id, so a
+// bare family name (or no name at all) is the caller's own model — self work,
+// governed by the models list. An explicit model id or key names its target;
+// an explicit Claude model id is a real Claude call, governed by the claude
+// list. Everything else is refused: it is neither known nor own-kind.
+function decideAsCaller(call: Call, config: Config, key: string, here: Here | null): Decision {
+  const row = callerRowFor(config, key)
+  const title = config.localModels[key]!.title
+  const targetTitle = (modelKey: string) => (Object.hasOwn(config.localModels, modelKey) ? config.localModels[modelKey]!.title : modelKey)
+  const asked = (call.target ?? '').trim()
+
+  // An explicit target that is one of the configured models.
+  const named = asked === '' ? null : modelKeyFor(config, asked)
+  if (named !== null) {
+    if (!row.models.includes(named)) return block('callerModel', { caller: title, model: targetTitle(named) })
+    // The caller's own model is running here already; another model must be
+    // allowed in this folder.
+    if (named !== key && !mayRunHere(config.localModels[named]!, here)) return block('callerFolder', { model: targetTitle(named) })
+    return allow(named === key ? 'callerSelf' : 'callerModel')
+  }
+
+  // A bare family name resolves through ANTHROPIC_DEFAULT_*_MODEL to the run's
+  // own model id; no name at all leaves the subagent on the caller's model.
+  // Both are the caller itself.
+  if (asked === '' || FAMILIES.includes(asked.toLowerCase() as Family)) {
+    return row.models.includes(key) ? allow('callerSelf') : block('callerModel', { caller: title, model: title })
+  }
+
+  // An explicit Claude model id is a real Claude call.
+  const family = familyOf(asked)
+  if (family !== null) {
+    return row.claude.includes(family)
+      ? allow('callerClaude')
+      : block('callerClaude', { caller: title, family: FAMILY_LABEL[family] })
+  }
+
+  // A model that is neither configured nor Claude-named: not reachable by default.
+  return block('callerModel', { caller: title, model: asked })
 }

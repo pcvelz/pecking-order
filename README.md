@@ -377,6 +377,9 @@ A routed task is not a refusal: its first line says where the subagent runs, and
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
 | `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |
 | `Blocked: Model X is no longer used for Sonnet subagents.` | Send the task again with the Agent tool. It runs on the model the message names; the old command and --resume no longer work. |
+| `Blocked: a session running on Qwen4 may not call Claude Sonnet.` | Only you can allow it, in the Pecking Order menu. Or the session sends the task on a model it may use. |
+| `Blocked: a session running on Qwen4 may not use Model X.` | Only you can allow it, in the Pecking Order menu. Or the session sends the task on a model it may use. |
+| `Blocked: Model X does not run in this folder.` | Start the task in one of its folders, or send it on a model this caller may use here. |
 | `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. Until it is solved you can [switch the gate off](#switch-it-off). |
 
 ## Settings file

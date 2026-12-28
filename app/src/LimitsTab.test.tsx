@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_CONFIG, HELP } from '../../mod/hooks/generated/contracts.ts'
 import { App } from './App.tsx'
-import { FakeBackend, model, QWEN4, sample } from './test/fake.ts'
+import { FakeBackend, model, QWEN4, QWEN38, sample } from './test/fake.ts'
 
 async function open(backend: FakeBackend) {
   const user = userEvent.setup()
@@ -689,5 +689,65 @@ describe('the external provider in the panel', () => {
     await user.click(box('Opus', 'high'))
     await waitFor(() => expect(backend.config.profiles.normal.rows.opus.effort).toBe('high'))
     expect(backend.config.localModels.modelx).toMatchObject({ onlyIn: ['/work/allowed'], external: true })
+  })
+})
+
+describe('the caller rows', () => {
+  const KIMI = { ...model('Kimi 2', 'k3.2-flash'), external: true as const }
+  const callerBackend = () => {
+    const backend = new FakeBackend(
+      sample({
+        external: { url: 'https://provider.test/api', keyFile: null },
+        localModels: { qwen4: QWEN4, 'qwen3.8': QWEN38, 'kimi-2': KIMI },
+      }),
+    )
+    backend.externalKey = 'secret'
+    return backend
+  }
+  const callerBox = (key: string, name: string) =>
+    within(screen.getByTestId(`caller-${key}`)).getByRole('checkbox', { name })
+
+  it('renders a caller row per model and shows the default states', async () => {
+    await open(callerBackend())
+    expect(screen.getByTestId('caller-qwen4')).toBeTruthy()
+    expect(screen.getByTestId('caller-qwen3.8')).toBeTruthy()
+    expect(screen.getByTestId('caller-kimi-2')).toBeTruthy()
+    expect(callerBox('qwen4', 'Qwen4 use Qwen3.8').dataset.state).toBe('active')
+    expect(callerBox('qwen4', 'Qwen4 use Kimi 2').dataset.state).toBe('blocked')
+    expect(callerBox('kimi-2', 'Kimi 2 use Kimi 2').dataset.state).toBe('active')
+    expect(callerBox('kimi-2', 'Kimi 2 use Qwen4').dataset.state).toBe('blocked')
+  })
+
+  it('clicking a Claude box of a caller saves callers.<key>.claude', async () => {
+    const backend = callerBackend()
+    const user = await open(backend)
+    await user.click(callerBox('qwen4', 'Qwen4 call Haiku'))
+    await waitFor(() => expect(backend.config.callers?.qwen4?.claude).toEqual(['haiku']))
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').dataset.state).toBe('active')
+    await user.click(callerBox('qwen4', 'Qwen4 call Haiku'))
+    await waitFor(() => expect(backend.config.callers?.qwen4?.claude).toEqual([]))
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').dataset.state).toBe('blocked')
+  })
+
+  it('blocking a default local target stores the models array so reload keeps it', async () => {
+    const backend = callerBackend()
+    const user = await open(backend)
+    await user.click(callerBox('qwen4', 'Qwen4 use Qwen3.8'))
+    await waitFor(() => expect(backend.config.callers?.qwen4?.models).toEqual(['qwen4']))
+    expect(callerBox('qwen4', 'Qwen4 use Qwen3.8').dataset.state).toBe('blocked')
+    // the stored array wins over the defaults after a reload
+    cleanup()
+    const again = await open(backend)
+    expect(callerBox('qwen4', 'Qwen4 use Qwen3.8').dataset.state).toBe('blocked')
+    expect(callerBox('qwen4', 'Qwen4 use Qwen4').dataset.state).toBe('active')
+    void again
+  })
+
+  it('allowing an external target from a local caller saves it', async () => {
+    const backend = callerBackend()
+    const user = await open(backend)
+    await user.click(callerBox('qwen4', 'Qwen4 use Kimi 2'))
+    await waitFor(() => expect(backend.config.callers?.qwen4?.models).toEqual(['qwen4', 'qwen3.8', 'kimi-2']))
+    expect(callerBox('qwen4', 'Qwen4 use Kimi 2').dataset.state).toBe('active')
   })
 })

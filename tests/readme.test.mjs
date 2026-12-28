@@ -79,6 +79,9 @@ const SECOND_LINES = {
   workflowLocal: 'Use the Agent tool instead. Only the user can lift this, by typing "agents on claude".',
   localNoWorktree: 'Send it again without isolation, or do the work yourself.',
   routeBlocked: 'They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work.',
+  callerClaude: 'Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use.',
+  callerModel: 'Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use.',
+  callerFolder: 'Start the task in one of its folders, or send it on a model this caller may use here.',
   gateFailed: 'Try once more. If it keeps failing, tell the user.',
 }
 

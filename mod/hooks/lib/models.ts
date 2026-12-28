@@ -1,5 +1,5 @@
 // The server's model list. Shared by the gate and the settings window: no imports from 'claude-code' here.
-import type { Config, LocalModel } from './types'
+import type { CallerRow, Config, LocalModel } from './types'
 
 export type Offered = { id: string; names: string[]; context: number | null }
 
@@ -155,5 +155,19 @@ export function removeModel(c: Config, key: string): Config {
       else delete row.blocked
     }
   }
-  return { ...c, localModels, profiles }
+  // The caller rows hold it too: its own row goes, the key leaves every models
+  // list. With no caller rows left the whole map goes, so the file stays clean.
+  let callers: Config['callers'] = undefined
+  if (c.callers !== undefined) {
+    const kept: Record<string, CallerRow> = {}
+    for (const [caller, row] of Object.entries(c.callers)) {
+      if (caller === key) continue
+      kept[caller] = row.models === undefined ? row : { ...row, models: row.models.filter((one) => one !== key) }
+    }
+    if (Object.keys(kept).length > 0) callers = kept
+  }
+  const next: Config = { ...c, localModels, profiles }
+  if (callers !== undefined) next.callers = callers
+  else delete next.callers
+  return next
 }

@@ -10,6 +10,10 @@ export type Row = { effort: Effort; local: string | null; lastLocal: string | nu
 
 export type Profile = { onlyLowerModels: boolean; blockForks: boolean; rows: Record<Family, Row> }
 
+// One non-Claude caller (key in localModels): which Claude families it may call and
+// which localModels keys it may route to. models absent: every model of its own kind.
+export type CallerRow = { claude: Family[]; models?: string[] }
+
 export type LocalModel = {
   id: string
   title: string
@@ -36,6 +40,7 @@ export type Config = {
   extraPhrases: { on: Record<string, string>; off: string[] }
   keepOnClaude?: string[] // agent types that are never sent to a local model
   wrapperAgents?: string[] // agent types whose Haiku only starts another program
+  callers?: Record<string, CallerRow> // non-Claude caller permissions; absent key: defaults (local->local, external->external, no Claude)
 }
 
 export type MessageKey =
@@ -53,6 +58,9 @@ export type MessageKey =
   | 'workflowLocal'
   | 'localNoWorktree'
   | 'routeBlocked'
+  | 'callerClaude'
+  | 'callerModel'
+  | 'callerFolder'
   | 'gateFailed'
 
 export type HelpKey =

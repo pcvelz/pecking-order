@@ -186,6 +186,8 @@ describe('the built-in command', () => {
     expect(settings(f)).toEqual({
       env: {
         PECKING_ORDER_RUN: '1',
+        // the key of the model this run is: the gate judges its subagent calls
+        PECKING_ORDER_CALLER_KEY: 'qwen',
         ANTHROPIC_BASE_URL: URL_,
         ANTHROPIC_AUTH_TOKEN: 'local',
         ANTHROPIC_API_KEY: '',
@@ -456,6 +458,8 @@ describe('an external model', () => {
     const parsed = settings(f)
     expect(parsed.apiKeyHelper).toBe(`cat "${KEY}"`)
     expect(parsed.env.PECKING_ORDER_RUN).toBe('1')
+    // the key of the model this run is: the gate judges its subagent calls
+    expect(parsed.env.PECKING_ORDER_CALLER_KEY).toBe('modelx')
     expect(parsed.env.ANTHROPIC_BASE_URL).toBe('https://provider.test/api')
     expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('')
     expect(parsed.env.ANTHROPIC_API_KEY).toBe('')

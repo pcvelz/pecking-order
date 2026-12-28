@@ -1,13 +1,13 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
 import { HELP } from '../../mod/hooks/generated/contracts.ts'
-import { nextBox, pickEffort, pickExternal, pickLocal, setBox } from '../../mod/hooks/lib/config.ts'
+import { nextBox, pickEffort, pickExternal, pickLocal, setBox, setCallerClaude, setCallerModel } from '../../mod/hooks/lib/config.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 import { Matrix } from './Matrix.tsx'
-import { model, QWEN4, sample } from './test/fake.ts'
+import { model, QWEN4, QWEN38, sample } from './test/fake.ts'
 
 function Harness({
   start,
@@ -28,6 +28,8 @@ function Harness({
       onLocal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
       onExternal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
       onRename={() => {}}
+      onCallerClaude={(callerKey, family, allowed) => setConfig((c) => setCallerClaude(c, callerKey, family, allowed))}
+      onCallerModel={(callerKey, targetKey, allowed) => setConfig((c) => setCallerModel(c, callerKey, targetKey, allowed))}
     />
   )
 }
@@ -294,5 +296,104 @@ describe('the External block', () => {
     expect(text).toContain('/work/allowed')
     expect(text).toContain('~/harmless')
     expect(text).toContain('Set in config.json.')
+  })
+})
+
+describe('the caller rows below the separator', () => {
+  const KIMI = { ...model('Kimi 2', 'k3.2-flash'), external: true as const }
+  const callerSample = () =>
+    sample({
+      external: { url: 'https://provider.test/api', keyFile: null },
+      localModels: { qwen4: QWEN4, 'qwen3.8': QWEN38, 'kimi-2': KIMI },
+    })
+  const caller = (key: string) => within(screen.getByTestId(`caller-${key}`))
+  const callerBox = (key: string, name: string) => caller(key).getByRole('checkbox', { name })
+
+  it('renders one row per localModels entry, local first then external', () => {
+    show(callerSample())
+    expect(screen.getByTestId('caller-qwen4')).toBeTruthy()
+    expect(screen.getByTestId('caller-qwen3.8')).toBeTruthy()
+    expect(screen.getByTestId('caller-kimi-2')).toBeTruthy()
+    // each row names its caller once, in its left label
+    expect(caller('qwen4').getByText('Qwen4')).toBeTruthy()
+    expect(caller('qwen3.8').getByText('Qwen3.8')).toBeTruthy()
+    expect(caller('kimi-2').getByText('Kimi 2')).toBeTruthy()
+  })
+
+  it('a local caller: Claude blocked, local targets allowed, external blocked', () => {
+    show(callerSample())
+    for (const family of ['Haiku', 'Sonnet', 'Opus', 'Fable']) {
+      const box = callerBox('qwen4', `Qwen4 call ${family}`)
+      expect(box.dataset.state).toBe('blocked')
+      expect(box.getAttribute('aria-checked')).toBe('false')
+    }
+    for (const target of ['Qwen4', 'Qwen3.8']) {
+      const box = callerBox('qwen4', `Qwen4 use ${target}`)
+      expect(box.dataset.state).toBe('active')
+      expect(box.getAttribute('aria-checked')).toBe('true')
+    }
+    expect(callerBox('qwen4', 'Qwen4 use Kimi 2').dataset.state).toBe('blocked')
+  })
+
+  it('an external caller: its own kind allowed, Claude and local blocked', () => {
+    show(callerSample())
+    expect(callerBox('kimi-2', 'Kimi 2 use Kimi 2').dataset.state).toBe('active')
+    expect(callerBox('kimi-2', 'Kimi 2 use Kimi 2').getAttribute('aria-checked')).toBe('true')
+    for (const target of ['Qwen4', 'Qwen3.8']) {
+      expect(callerBox('kimi-2', `Kimi 2 use ${target}`).dataset.state).toBe('blocked')
+    }
+    for (const family of ['Haiku', 'Sonnet', 'Opus', 'Fable']) {
+      expect(callerBox('kimi-2', `Kimi 2 call ${family}`).dataset.state).toBe('blocked')
+    }
+  })
+
+  it('clicking a caller box toggles it', async () => {
+    const user = show(callerSample())
+    await user.click(callerBox('qwen4', 'Qwen4 call Haiku'))
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').dataset.state).toBe('active')
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').getAttribute('aria-checked')).toBe('true')
+    await user.click(callerBox('qwen4', 'Qwen4 call Haiku'))
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').dataset.state).toBe('blocked')
+    expect(callerBox('qwen4', 'Qwen4 call Haiku').getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('rows follow the model list: added, renamed and removed models', () => {
+    const added = callerSample()
+    added.localModels['mini'] = model('Mini', 'mini-q4')
+    show(added)
+    expect(screen.getByTestId('caller-mini')).toBeTruthy()
+    expect(caller('mini').getByText('Mini')).toBeTruthy()
+    // renamed title shows on the row
+    const renamed = callerSample()
+    renamed.localModels['qwen4'] = { ...QWEN4, title: 'Sparkle' }
+    cleanup()
+    show(renamed)
+    expect(screen.getByTestId('caller-qwen4')).toBeTruthy()
+    expect(caller('qwen4').getByText('Sparkle')).toBeTruthy()
+    // removed: no row anymore
+    const removed = callerSample()
+    delete removed.localModels['qwen3.8']
+    cleanup()
+    show(removed)
+    expect(screen.queryByTestId('caller-qwen3.8')).toBeNull()
+  })
+
+  it('caller rows are groups, not radiogroups: the top radio tests are untouched', () => {
+    show(callerSample())
+    expect(screen.getAllByRole('radiogroup').map((g) => g.getAttribute('aria-label'))).toEqual([
+      'Fable',
+      'Opus',
+      'Sonnet',
+      'Haiku',
+    ])
+    expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toContain('Qwen4')
+  })
+
+  it('every caller box is a tab stop even when its row is fully blocked', async () => {
+    const user = show(callerSample())
+    for (let i = 0; i < 80 && document.activeElement !== callerBox('kimi-2', 'Kimi 2 call Haiku'); i++) await user.tab()
+    expect(document.activeElement).toBe(callerBox('kimi-2', 'Kimi 2 call Haiku'))
+    await user.keyboard('{ArrowRight}')
+    expect(document.activeElement).toBe(callerBox('kimi-2', 'Kimi 2 call Sonnet'))
   })
 })

@@ -2,7 +2,7 @@
 import * as React from 'react'
 
 import { FAMILY_LABEL, HELP } from '../../mod/hooks/generated/contracts.ts'
-import { EFFORTS, FAMILIES, externalOn } from '../../mod/hooks/lib/config.ts'
+import { EFFORTS, FAMILIES, callerRowFor, externalOn } from '../../mod/hooks/lib/config.ts'
 import type { Config, Effort, Family, LocalModel } from '../../mod/hooks/lib/types.ts'
 import { cn } from './lib/utils'
 import { HoverTip } from './ui/hover-tip'
@@ -38,6 +38,8 @@ function Box({
   label,
   help,
   onPick,
+  role = 'radio',
+  tabIndex,
 }: {
   half: Half
   state: BoxState
@@ -45,6 +47,10 @@ function Box({
   label: string
   help: string
   onPick: () => void
+  /** checkboxes: the caller rows below the separator; radios: the Claude rows above */
+  role?: 'radio' | 'checkbox'
+  /** caller boxes are all tab stops; a radio row keeps one stop on its active box */
+  tabIndex?: number
 }) {
   const active = state === 'active'
   const line = { claude: 'border-claude-line', local: 'border-local-line', external: 'border-external-line' }[half]
@@ -52,12 +58,12 @@ function Box({
     <HoverTip content={help} side="top">
       <button
         type="button"
-        role="radio"
+        role={role}
         aria-label={label}
         aria-checked={active}
         data-state={state}
         data-missing={missing || undefined}
-        tabIndex={active ? 0 : -1}
+        tabIndex={tabIndex ?? (active ? 0 : -1)}
         onClick={onPick}
         className="group flex h-full w-full items-center justify-center focus-visible:outline-none"
       >
@@ -88,7 +94,7 @@ function Box({
 
 /** Arrows move the focus along a row; space, enter or a click picks. */
 function moveFocus(event: React.KeyboardEvent<HTMLElement>) {
-  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')]
+  const radios = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"], [role="checkbox"]')]
   const at = radios.indexOf(event.target as HTMLElement)
   if (at < 0) return
   const next = {
@@ -109,6 +115,18 @@ function moveFocus(event: React.KeyboardEvent<HTMLElement>) {
 const onlyInTip = (model: LocalModel) =>
   `${model.id} - runs only in: ${model.onlyIn!.join(', ')}. In other folders the greyed box is used, ` +
   `unless you type "agents on ${model.title}" there. Set in config.json.`
+
+// The caller rows below the separator keep their help strings here.
+const callerClaudeLabel = (caller: string, family: string) => `${caller} call ${family}`
+const callerClaudeHelp = (caller: string, family: string, allowed: boolean) =>
+  allowed
+    ? `${caller} may call Claude ${family}. Click to block it.`
+    : `${caller} may not call Claude ${family}. Click to allow it.`
+const callerModelLabel = (caller: string, target: string) => `${caller} use ${target}`
+const callerModelHelp = (caller: string, target: string, allowed: boolean) =>
+  allowed
+    ? `${caller} may use ${target}. Click to block it.`
+    : `${caller} may not use ${target}. Click to allow it.`
 
 function Title({
   name,
@@ -187,6 +205,8 @@ export function Matrix({
   onLocal,
   onExternal,
   onRename,
+  onCallerClaude,
+  onCallerModel,
 }: {
   config: Config
   /** keys of the models the local server offers; null while that is not known */
@@ -197,6 +217,10 @@ export function Matrix({
   onLocal: (family: Family, model: string) => void
   onExternal: (family: Family, model: string) => void
   onRename: (model: string, title: string) => void
+  /** may this non-Claude model call that Claude family */
+  onCallerClaude: (callerKey: string, family: Family, allowed: boolean) => void
+  /** may this non-Claude model route to that localModels target */
+  onCallerModel: (callerKey: string, targetKey: string, allowed: boolean) => void
 }) {
   const local = config.server.kind !== 'none'
   const external = externalOn(config)
@@ -228,6 +252,8 @@ export function Matrix({
   const localHalf = half(localModels.length)
   const externalHalf = half(externalModels.length)
   const gap = local && 'ml-1.5'
+  // One row per non-Claude caller, local ones first, below the separator.
+  const callers = [...(local ? localModels : []), ...(external ? externalModels : [])]
   const halfHeader = (name: 'Local' | 'External') => (
     <div
       style={name === 'Local' ? localHalf : externalHalf}
@@ -366,6 +392,133 @@ export function Matrix({
             </div>
           )
         })}
+
+        {callers.length > 0 && (
+          <>
+            <div className="hairline my-1.5" />
+
+            <div className="flex h-[24px] items-center text-[10px] text-fg-2">
+              <div className={fixed}>
+                <div className={LABEL} />
+                <div className={cn(claude, 'flex rounded-t-lg pt-0.5 font-medium')}>
+                  {FAMILIES.map((family) => (
+                    <div key={family} className="flex-1 basis-0 text-center">
+                      {FAMILY_LABEL[family]}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              {local && (
+                <div style={localHalf} className="flex rounded-t-lg bg-local pt-0.5 font-medium">
+                  {localModels.map((key) => (
+                    <div key={key} className={cn(LOCAL_CELL, 'flex h-6 items-center justify-center truncate text-[11px] font-semibold')}>
+                      {modelOf(key)?.title ?? key}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {external && (
+                <div style={externalHalf} className={cn('flex rounded-t-lg bg-external pt-0.5 font-medium', gap)}>
+                  {externalModels.map((key) => (
+                    <div key={key} className={cn(LOCAL_CELL, 'flex h-6 items-center justify-center truncate text-[11px] font-semibold')}>
+                      {modelOf(key)?.title ?? key}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {callers.map((callerKey, index) => {
+              const callerModel = modelOf(callerKey)
+              const callerTitle = callerModel?.title ?? callerKey
+              const callerExternal = isExternal(callerKey)
+              const allowed = callerRowFor(config, callerKey)
+              const last = index === callers.length - 1
+              return (
+                <div
+                  key={callerKey}
+                  data-testid={`caller-${callerKey}`}
+                  role="group"
+                  aria-label={callerTitle}
+                  onKeyDown={moveFocus}
+                  className="flex h-[29px]"
+                >
+                  <div className={fixed}>
+                    <div className={LABEL}>
+                      <span
+                        className="whitespace-nowrap text-[11px] font-semibold tracking-tight"
+                        style={{ color: callerExternal ? 'var(--external-line)' : 'var(--local-line)' }}
+                      >
+                        {callerTitle}
+                      </span>
+                    </div>
+                    <div className={cn(claude, 'flex', last && 'rounded-b-lg')}>
+                      {FAMILIES.map((family) => {
+                        const on = allowed.claude.includes(family)
+                        const name = FAMILY_LABEL[family]
+                        return (
+                          <div key={family} className="flex flex-1 basis-0">
+                            <Box
+                              half="claude"
+                              role="checkbox"
+                              tabIndex={0}
+                              state={on ? 'active' : 'blocked'}
+                              label={callerClaudeLabel(callerTitle, name)}
+                              help={callerClaudeHelp(callerTitle, name, on)}
+                              onPick={() => onCallerClaude(callerKey, family, !on)}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  {local && (
+                    <div style={localHalf} className={cn('flex bg-local', last && 'rounded-b-lg')}>
+                      {localModels.map((targetKey) => {
+                        const on = allowed.models.includes(targetKey)
+                        const targetTitle = modelOf(targetKey)?.title ?? targetKey
+                        return (
+                          <div key={targetKey} className={LOCAL_CELL}>
+                            <Box
+                              half="local"
+                              role="checkbox"
+                              tabIndex={0}
+                              state={on ? 'active' : 'blocked'}
+                              label={callerModelLabel(callerTitle, targetTitle)}
+                              help={callerModelHelp(callerTitle, targetTitle, on)}
+                              onPick={() => onCallerModel(callerKey, targetKey, !on)}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                  {external && (
+                    <div style={externalHalf} className={cn('flex bg-external', gap, last && 'rounded-b-lg')}>
+                      {externalModels.map((targetKey) => {
+                        const on = allowed.models.includes(targetKey)
+                        const targetTitle = modelOf(targetKey)?.title ?? targetKey
+                        return (
+                          <div key={targetKey} className={LOCAL_CELL}>
+                            <Box
+                              half="external"
+                              role="checkbox"
+                              tabIndex={0}
+                              state={on ? 'active' : 'blocked'}
+                              label={callerModelLabel(callerTitle, targetTitle)}
+                              help={callerModelHelp(callerTitle, targetTitle, on)}
+                              onPick={() => onCallerModel(callerKey, targetKey, !on)}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </>
+        )}
       </div>
     </div>
   )

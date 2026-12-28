@@ -4,6 +4,7 @@
 import { externalAddressOk } from './config'
 import { externalKeyFile } from './files'
 import { look } from './server'
+import { CALLER_KEY_ENV } from './rules'
 import type { LocalInput, LocalResult } from './types'
 
 type Tool = 'Bash' | 'PowerShell'
@@ -163,6 +164,9 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     const helper = `${windows ? 'type' : 'cat'} "${inDouble(helperPath, windows ? 'PowerShell' : tool)}"`
     const env = {
       PECKING_ORDER_RUN: '1',
+      // The key of the model this run is: the gate judges its subagent calls
+      // against the caller row of this model.
+      [CALLER_KEY_ENV]: input.model,
       ANTHROPIC_BASE_URL: base,
       ANTHROPIC_AUTH_TOKEN: '',
       ANTHROPIC_API_KEY: '',
@@ -188,6 +192,9 @@ export async function prepareLocal($: any, input: LocalInput): Promise<LocalResu
     const size = serverContext ?? model.context
     const env = {
       PECKING_ORDER_RUN: '1',
+      // The key of the model this run is: the gate judges its subagent calls
+      // against the caller row of this model.
+      [CALLER_KEY_ENV]: input.model,
       ANTHROPIC_BASE_URL: config.server.url.replace(/\/+$/, ''),
       ANTHROPIC_AUTH_TOKEN: 'local',
       ANTHROPIC_API_KEY: '',
