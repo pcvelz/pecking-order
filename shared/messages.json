@@ -64,6 +64,18 @@
     "Blocked: {model} is no longer used for {family} subagents.",
     "They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work."
   ],
+  "callerClaude": [
+    "Blocked: a session running on {caller} may not call Claude {family}.",
+    "Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use."
+  ],
+  "callerModel": [
+    "Blocked: a session running on {caller} may not use {model}.",
+    "Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use."
+  ],
+  "callerFolder": [
+    "Blocked: {model} does not run in this folder.",
+    "Start the task in one of its folders, or send it on a model this caller may use here."
+  ],
   "gateFailed": [
     "Blocked: Pecking Order could not check this call.",
     "Try once more. If it keeps failing, tell the user."

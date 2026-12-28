@@ -123,6 +123,28 @@ test('row.blocked follows the schema', () => {
   }
 })
 
+test('callers follows the schema, like the callerRow validator', () => {
+  const validate = new Ajv().compile(json('shared/config.schema.json'))
+  const base = json('shared/default-config.json')
+  const ok = {
+    ...base,
+    callers: {
+      qwen4: { claude: ['haiku', 'sonnet'] },
+      modelx: { claude: [], models: ['modelx', 'qwen4'] },
+    },
+  }
+  assert.ok(validate(ok), JSON.stringify(validate.errors))
+  for (const callers of [
+    { qwen4: { models: ['qwen4'] } }, // claude is required
+    { qwen4: { claude: ['gpt'] } }, // not a family
+    { qwen4: { claude: 'haiku' } },
+    { qwen4: { claude: [], models: 'qwen4' } },
+    { qwen4: { claude: [], surprise: true } },
+  ]) {
+    assert.equal(validate({ ...base, callers }), false, JSON.stringify(callers))
+  }
+})
+
 // The texts are a contract of their own: changing one means changing it here too.
 const RUN =
   'Run this command once, unchanged, with the {tool} tool in the background (timeout 7200000), and go on with ' +
@@ -176,6 +198,18 @@ const MESSAGES = {
     'Blocked: {model} is no longer used for {family} subagents.',
     'They run on {next} now. Send this task again with the Agent tool; the old command and --resume no longer work.',
   ],
+  callerClaude: [
+    'Blocked: a session running on {caller} may not call Claude {family}.',
+    'Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use.',
+  ],
+  callerModel: [
+    'Blocked: a session running on {caller} may not use {model}.',
+    'Only the user can allow it, in the Pecking Order menu. Or send the task on a model this caller may use.',
+  ],
+  callerFolder: [
+    'Blocked: {model} does not run in this folder.',
+    'Start the task in one of its folders, or send it on a model this caller may use here.',
+  ],
   gateFailed: ['Blocked: Pecking Order could not check this call.', 'Try once more. If it keeps failing, tell the user.'],
 }
 
@@ -194,6 +228,9 @@ const PLACEHOLDERS = {
   workflowLocal: ['family', 'model'],
   localNoWorktree: ['family', 'model'],
   routeBlocked: ['family', 'model', 'next'],
+  callerClaude: ['caller', 'family'],
+  callerModel: ['caller', 'model'],
+  callerFolder: ['model'],
   gateFailed: [],
 }
 

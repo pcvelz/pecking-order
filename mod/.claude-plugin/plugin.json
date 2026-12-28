@@ -1,6 +1,6 @@
 {
   "name": "pecking-order",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Decides which subagents may run, at what effort, and which of them run on a local model.",
   "author": { "name": "pcvelz" },
   "license": "MIT",

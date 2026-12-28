@@ -179,6 +179,8 @@ What you type changes the limits for that one prompt:
 
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
 
+If a script of your own types into a session, let its message start with `[dm]`. Such a message allows nothing and switches nothing, and what you typed before it still counts.
+
 Also good to know:
 
 - A session that itself runs on a local or external model is not limited, and its own subagents are not routed again.
@@ -340,6 +342,10 @@ Type one of these anywhere in a message. "qwen4" stands for the short name of on
 |-------|-------|--------|
 | `agents on qwen4` | this session | All subagents go to that local model. |
 | `agents on claude` | this session | Local is off, including the local boxes in the table. |
+| `back to claude`, `use only claude`, `plain claude`, `local off` | this session | Same as `agents on claude`. |
+| `ignore <model>` | this session | Drops a local or external switch for this session and goes back to Claude. |
+| `stop blocking subagents`, `stop blocking agents` | this session | Stops Pecking Order refusing subagents in this session. The status line says so. |
+| `resume blocking subagents`, `block subagents again` | this session | Turns Pecking Order blocks back on for this session. |
 | `all agents on qwen4` | saved, every session | The same as clicking Qwen4 on all four rows. |
 | `all agents on claude` | saved, every session | The same as clicking the remembered Claude box on all four rows. |
 | `all agents on save`, `all agents on normal` | saved, every session | Switches the profile. |
@@ -375,6 +381,9 @@ A routed task is not a refusal: its first line says where the subagent runs, and
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
 | `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |
 | `Blocked: Model X is no longer used for Sonnet subagents.` | Send the task again with the Agent tool. It runs on the model the message names; the old command and --resume no longer work. |
+| `Blocked: a session running on Qwen4 may not call Claude Sonnet.` | Only you can allow it, in the Pecking Order menu. Or the session sends the task on a model it may use. |
+| `Blocked: a session running on Qwen4 may not use Model X.` | Only you can allow it, in the Pecking Order menu. Or the session sends the task on a model it may use. |
+| `Blocked: Model X does not run in this folder.` | Start the task in one of its folders, or send it on a model this caller may use here. |
 | `Blocked: Pecking Order could not check this call.` | Claude tries once more. If it keeps failing, it tells you. Until it is solved you can [switch the gate off](#switch-it-off). |
 
 ## Settings file

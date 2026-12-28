@@ -262,4 +262,24 @@ describe('addExternalModel and removeModel', () => {
     expect(next.profiles.normal.rows.haiku.blocked).toEqual(['qwen4'])
     expect(next.profiles.save.rows.haiku.blocked).toBeUndefined()
   })
+
+  test('removing a model drops its caller row and takes its key out of the others', () => {
+    const c = config()
+    c.localModels.modelx = { ...model('x'), external: true }
+    c.callers = {
+      qwen4: { claude: ['haiku'], models: ['qwen4', 'modelx'] },
+      modelx: { claude: [], models: ['modelx'] },
+    }
+    const next = removeModel(c, 'modelx')
+    expect(next.callers).toEqual({ qwen4: { claude: ['haiku'], models: ['qwen4'] } })
+    expect(c.callers).toEqual({
+      qwen4: { claude: ['haiku'], models: ['qwen4', 'modelx'] },
+      modelx: { claude: [], models: ['modelx'] },
+    }) // nothing changed in place
+    // with no caller rows left the whole map goes, so the file stays clean
+    const gone = removeModel(next, 'qwen4')
+    expect(gone.callers).toBeUndefined()
+    const untouched = config()
+    expect(removeModel(untouched, 'qwen4').callers).toBeUndefined()
+  })
 })

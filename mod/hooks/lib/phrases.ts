@@ -7,6 +7,7 @@ import type { Config, LocalModel } from './types'
 
 export type Phrase =
   | { scope: 'session' | 'all'; target: AllTarget }
+  | { scope: 'session'; unblock: boolean }
   | { ambiguous: string[] }
   | { unclear: true } // meant as the switch, but not written as one
   | null
@@ -99,6 +100,43 @@ export function parsePhrase(text: string, models: Record<string, LocalModel>, ex
     // "all", "all the" and determiners belong to what stands before "agents on".
     const said = instructed(text, match.index + prefix.length)
     add(match.index, phrase === null || said ? phrase : { unclear: true })
+  }
+
+  // Built-in phrases back to Claude for this session; they need no custom config.
+  for (const match of text.matchAll(new RegExp(`${START}(?:(?:(?:back\\s+to|use\\s+only)\\s+claude)|plain\\s+claude|local\\s+off)${END}`, 'giu'))) {
+    const rest = text.slice(match.index + match[0].length)
+    const ends = /^[^\s\p{L}\p{N}]/u.test(rest) || endsWell(lineFrom(rest))
+    add(match.index, ends && instructed(text, match.index, true) ? { scope: 'session', target: 'claude' } : { unclear: true })
+  }
+
+  // Stop blocking subagents for this session, and its undo phrases.
+  const unblockPatterns: [string, boolean][] = [
+    [`${START}stop\\s+blocking\\s+(?:sub[- ]?)?agents${END}`, true],
+    [`${START}(?:resume|start)\\s+blocking\\s+(?:sub[- ]?)?agents${END}`, false],
+    [`${START}block\\s+(?:sub[- ]?)?agents\\s+again${END}`, false],
+  ]
+  for (const [source, unblock] of unblockPatterns) {
+    for (const match of text.matchAll(new RegExp(source, 'giu'))) {
+      const rest = text.slice(match.index + match[0].length)
+      const ends = /^[^\s\p{L}\p{N}]/u.test(rest) || endsWell(lineFrom(rest))
+      add(match.index, ends && instructed(text, match.index, true) ? { scope: 'session', unblock } : { unclear: true })
+    }
+  }
+
+  // "ignore <model>": drops this session's local or external switch back to Claude.
+  for (const match of text.matchAll(new RegExp(`${START}ignore${END}`, 'giu'))) {
+    if (!instructed(text, match.index, true)) continue
+    const tokens = lineFrom(text.slice(match.index + match[0].length))
+    const words = nameWords(tokens)
+    if (words.length === 0) continue
+    const found = matchModel(words, models)
+    if (found.used === 0 || found.matches.length === 0) continue
+    const ends = punctuated(tokens[found.used - 1]!) || endsWell(tokens.slice(found.used))
+    const phrase: Phrase =
+      found.matches.length > 1
+        ? { ambiguous: found.matches.map(([, model]) => model.title) }
+        : { scope: 'session', target: 'claude' }
+    add(match.index, ends ? phrase : { unclear: true })
   }
 
   const own: [string, AllTarget][] = [

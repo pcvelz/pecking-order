@@ -204,6 +204,34 @@ describe('the Agent tool', () => {
     expect(w.activity()).toEqual([])
   })
 
+  test('stop blocking subagents lifts blocks for this session until turned back on', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { model: 'fable' })).deny).toBeDefined()
+
+    await type($, 'stop blocking subagents')
+    expect(w.statuses.at(-1)).toContain('blocking off')
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+    // a later ordinary message keeps the session unblocked
+    await type($, 'go on with the next part')
+    expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
+
+    await type($, 'block subagents again')
+    expect((await agent($, { model: 'fable' })).deny).toBeDefined()
+  })
+
+  test('stop blocking agents also lifts a known local caller row block', async ($, on) => {
+    const w = world(on, { env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' } })
+    await step($, 'q4')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeDefined()
+
+    await type($, 'stop blocking agents')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeUndefined()
+
+    await type($, 'resume blocking subagents')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeDefined()
+  })
+
   test('a blocked call gets the message and is noted', async ($, on) => {
     const w = world(on)
     await step($, 'claude-sonnet-5-6')
@@ -332,6 +360,21 @@ describe('the Agent tool', () => {
     expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
     await type($, 'carry on')
     expect((await agent($, { model: 'fable' })).deny).toMatch('not Fable')
+  })
+
+  test('an automatic line takes nothing away and gives nothing', async ($, on) => {
+    const w = world(on)
+    await step($, 'claude-opus-5-5')
+    await type($, 'dispatch fable high')
+    await type($, '[dm] Cache warm ping (away mode)')
+    expect((await agent($, { model: 'fable', effort: 'high' })).deny).toBeUndefined()
+    await type($, 'carry on')
+    await type($, '[dm] dispatch fable high')
+    expect((await agent($, { model: 'fable', effort: 'high' })).deny).toMatch('not Fable')
+    await type($, '[dm] all agents on qwen4')
+    await type($, '[dm] agents on qwen4')
+    expect(w.toasts).toEqual([])
+    expect(w.saved()).toEqual(config())
   })
 
   test('an error inside the gate blocks', async ($, on) => {
@@ -1160,6 +1203,160 @@ describe('only the person, one writer at a time', () => {
     await type($, 'all agents on qwen4')
     expect(w.files.get(CONFIG)).toBe('{ broken')
     expect(w.toasts).toEqual(['config.json cannot be read. Nothing changed.'])
+  })
+})
+
+describe('a session running as one of the configured models', () => {
+  const KEY = `${DIR}/external.key`
+  const both = (change: (c: Config) => void = () => {}): Config =>
+    config(c => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.modelx = {
+        id: 'vendor/model-name',
+        title: 'Model X',
+        context: 0,
+        loadsOnDemand: true,
+        nicknames: [],
+        runCommand: null,
+        external: true,
+      }
+      change(c)
+    })
+  // One of our own runs on qwen4: it marked itself and names its key.
+  const runWorld = (on: any, change: (c: Config) => void = () => {}) =>
+    world(on, {
+      env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' },
+      files: { [CONFIG]: JSON.stringify(both(change)), [KEY]: 'secret-key' },
+    })
+
+  test('a local run reaches its own model and every local model by default', async ($, on) => {
+    const w = runWorld(on)
+    await step($, 'q4')
+    // a bare family name maps, inside the run, to the run's own model id
+    expect((await agent($, { model: 'haiku' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'opus' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'q4' })).deny).toBeUndefined()
+    expect((await agent($, { model: undefined })).deny).toBeUndefined() // inherits the caller's model
+    expect(w.ran).toHaveLength(4)
+  })
+
+  test('a local run is refused external models, Claude and unknown models', async ($, on) => {
+    runWorld(on)
+    await step($, 'q4')
+    expect((await agent($, { model: 'modelx' })).deny).toBe(render('callerModel', { caller: 'Qwen4', model: 'Model X' }))
+    expect((await agent($, { model: 'vendor/model-name' })).deny).toBe(render('callerModel', { caller: 'Qwen4', model: 'Model X' }))
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBe(render('callerClaude', { caller: 'Qwen4', family: 'Sonnet' }))
+    expect((await agent($, { model: 'mystery-model' })).deny).toBe(render('callerModel', { caller: 'Qwen4', model: 'mystery-model' }))
+  })
+
+  test('a run started before the mark is recognised by its model id', async ($, on) => {
+    world(on, { env: { PECKING_ORDER_RUN: '1' }, files: { [CONFIG]: JSON.stringify(both()), [KEY]: 'secret-key' } })
+    await step($, 'q4')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBe(render('callerClaude', { caller: 'Qwen4', family: 'Sonnet' }))
+    expect((await agent($, { model: 'haiku' })).deny).toBeUndefined()
+  })
+
+  test('a key that is not a localModels model and no matching model keeps the exemption', async ($, on) => {
+    const w = world(on, { env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'nope' }, files: { [CONFIG]: JSON.stringify(both()), [KEY]: 'secret-key' } })
+    await step($, 'some-other-model')
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBeUndefined()
+    expect(w.ran).toHaveLength(1)
+  })
+
+  test('an external run reaches external models, not local ones or Claude', async ($, on) => {
+    world(on, { env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'modelx' }, files: { [CONFIG]: JSON.stringify(both()), [KEY]: 'secret-key' } })
+    await step($, 'vendor/model-name')
+    expect((await agent($, { model: 'haiku' })).deny).toBeUndefined() // maps to its own model
+    expect((await agent($, { model: 'modelx' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'q4' })).deny).toBe(render('callerModel', { caller: 'Model X', model: 'Qwen4' }))
+    expect((await agent($, { model: 'claude-opus-5-5' })).deny).toBe(render('callerClaude', { caller: 'Model X', family: 'Opus' }))
+  })
+
+  test('a stored caller row overrides the defaults, and models: [] blocks even itself', async ($, on) => {
+    const custom = both(c => {
+      c.callers = { qwen4: { claude: ['haiku'], models: [] } }
+    })
+    world(on, { env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' }, files: { [CONFIG]: JSON.stringify(custom), [KEY]: 'secret-key' } })
+    await step($, 'q4')
+    expect((await agent($, { model: 'claude-haiku-5-5' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'haiku' })).deny).toBe(render('callerModel', { caller: 'Qwen4', model: 'Qwen4' }))
+    expect((await agent($, { model: 'claude-sonnet-5-6' })).deny).toBe(render('callerClaude', { caller: 'Qwen4', family: 'Sonnet' }))
+  })
+
+  test('a spawn inside a run is judged on its target too', async ($, on) => {
+    runWorld(on)
+    await step($, 'q4')
+    expect((await spawn($, { model: 'claude-opus-5-5' })).deny).toBe(render('callerClaude', { caller: 'Qwen4', family: 'Opus' }))
+    expect((await spawn($, { model: 'haiku' })).deny).toBeUndefined()
+  })
+
+  test('an allowed call of a run is not vetoed by the second judgement', async ($, on) => {
+    // The first judgement sees the family name; the subagent's first request
+    // reports the real local model id. It must not be read as a Claude call.
+    const w = runWorld(on)
+    await step($, 'q4')
+    const id = (await spawn($, { model: 'haiku' })).agentId
+    expect(await request($, id, 'q4')).toBe('')
+    expect(w.requests).toEqual([id])
+  })
+
+  test('a blocked call of a run is noted', async ($, on) => {
+    const w = runWorld(on)
+    await step($, 'q4')
+    await agent($, { model: 'claude-sonnet-5-6' })
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'sonnet', effort: 'low', verdict: 'block', text: 'Blocked: a session running on Qwen4 may not call Claude Sonnet.' },
+    ])
+  })
+})
+
+describe('the old command of a run inside a local run', () => {
+  const ID = 'bbbbbbbb-1111-2222-3333-444444444444'
+  const RUN = `${DIR}/runs/${ID}`
+  const both = config(c => {
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = {
+      id: 'vendor/model-name',
+      title: 'Model X',
+      context: 0,
+      loadsOnDemand: true,
+      nicknames: [],
+      runCommand: null,
+      external: true,
+    }
+  })
+  const files = (route: string): Record<string, string> => ({
+    [CONFIG]: JSON.stringify(both),
+    [`${RUN}/route.json`]: route,
+  })
+  const bash = ($: any, command: string) => $.tool.call({ tool: 'Bash', command })
+
+  test('a model the caller may not use is denied, whatever the rows say', async ($, on) => {
+    const w = world(on, {
+      env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' },
+      files: files('{"family":"haiku","model":"modelx"}'),
+    })
+    const r = await bash($, `claude -p "Read x" --settings "${RUN}/settings.json" --session-id ${ID}`)
+    expect(r.deny).toBe(render('callerModel', { caller: 'Qwen4', model: 'Model X' }))
+    expect(w.ran).toEqual([])
+    expect(w.activity()).toEqual([
+      { at: NOW, project: 'my project', family: 'haiku', effort: null, verdict: 'block', text: 'Blocked: a session running on Qwen4 may not use Model X.' },
+    ])
+  })
+
+  test('a model the caller may use passes', async ($, on) => {
+    const w = world(on, {
+      env: { PECKING_ORDER_RUN: '1', PECKING_ORDER_CALLER_KEY: 'qwen4' },
+      files: files('{"family":"haiku","model":"qwen4"}'),
+    })
+    expect((await bash($, `claude -p "Read x" --settings "${RUN}/settings.json" --session-id ${ID}`)).deny).toBeUndefined()
+    expect(w.ran).toHaveLength(1)
+  })
+
+  test('a run without the mark is left alone', async ($, on) => {
+    const w = world(on, { files: files('{"family":"haiku","model":"modelx"}') })
+    expect((await bash($, `claude -p "Read x" --settings "${RUN}/settings.json" --session-id ${ID}`)).deny).toBeUndefined()
+    expect(w.ran).toHaveLength(1)
   })
 })
 

@@ -2,6 +2,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import { DEFAULT_CONFIG } from './generated/contracts'
 import {
   applyAll,
+  callerRowFor,
+  defaultCallerModels,
   nextBox,
   externalAddressOk,
   mayRunHere,
@@ -11,6 +13,8 @@ import {
   pickLocal,
   pickProfile,
   setBox,
+  setCallerClaude,
+  setCallerModel,
 } from './lib/config'
 import type { Config, Family, LocalModel } from './lib/types'
 
@@ -114,6 +118,24 @@ describe('parseConfig', () => {
     }
     expect(bad(c => (c.profiles.normal.rows.haiku.blocked = 'qwen4'))).toBeNull()
     expect(bad(c => (c.profiles.normal.rows.haiku.blocked = [3]))).toBeNull()
+  })
+
+  test('callers: absent is fine, a map of caller rows round-trips, other shapes are not', () => {
+    const c = withModels()
+    expect(parseConfig(JSON.stringify(c))).toEqual(c) // absent
+    c.callers = { qwen4: { claude: ['haiku'] }, qwen38: { claude: [], models: ['qwen4', 'qwen38'] } }
+    expect(parseConfig(JSON.stringify(c))).toEqual(c)
+    const bad = (change: (c: any) => void) => {
+      const broken: any = structuredClone(c)
+      change(broken)
+      return parseConfig(JSON.stringify(broken))
+    }
+    expect(bad(c => (c.callers = { qwen4: { models: ['qwen4'] } }))).toBeNull() // claude is required
+    expect(bad(c => (c.callers = { qwen4: { claude: ['gpt'] } }))).toBeNull() // not a family
+    expect(bad(c => (c.callers = { qwen4: { claude: 'haiku' } }))).toBeNull()
+    expect(bad(c => (c.callers = { qwen4: { claude: [], models: 'qwen4' } }))).toBeNull()
+    expect(bad(c => (c.callers = { qwen4: { claude: [], surprise: true } }))).toBeNull()
+    expect(bad(c => (c.callers = []))).toBeNull()
   })
 })
 
@@ -476,4 +498,63 @@ test('where a click ends is the same when the change is applied twice', () => {
     const once = setBox(withModels(), 'haiku', 'qwen4', to)
     expect(JSON.stringify(setBox(once, 'haiku', 'qwen4', to))).toBe(JSON.stringify(once))
   }
+})
+
+describe('caller rows: what a non-Claude caller may reach', () => {
+  const withExternal = (): Config => {
+    const c = withModels()
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.modelx = { ...model('Model X', 'vendor/model-name'), external: true, loadsOnDemand: true }
+    return c
+  }
+
+  test('defaultCallerModels: every model of the caller’s own kind', () => {
+    const c = withExternal()
+    expect(defaultCallerModels(c, 'qwen4')).toEqual(['qwen4', 'qwen38'])
+    expect(defaultCallerModels(c, 'modelx')).toEqual(['modelx'])
+    expect(defaultCallerModels(c, 'nope')).toEqual([])
+  })
+
+  test('callerRowFor: no entry means no Claude and own-kind models', () => {
+    const c = withExternal()
+    expect(callerRowFor(c, 'qwen4')).toEqual({ claude: [], models: ['qwen4', 'qwen38'] })
+    expect(callerRowFor(c, 'modelx')).toEqual({ claude: [], models: ['modelx'] })
+    expect(callerRowFor(c, 'nope')).toEqual({ claude: [], models: [] })
+  })
+
+  test('callerRowFor: a stored row is used as it stands; models: [] means no targets', () => {
+    const c = withExternal()
+    c.callers = { qwen4: { claude: ['haiku', 'haiku'], models: ['qwen4', 'qwen4', 'nope', 'modelx'] } }
+    // duplicates and keys that are not localModels models do not survive
+    expect(callerRowFor(c, 'qwen4')).toEqual({ claude: ['haiku'], models: ['qwen4', 'modelx'] })
+    const empty = withExternal()
+    empty.callers = { qwen4: { claude: [], models: [] } }
+    expect(callerRowFor(empty, 'qwen4')).toEqual({ claude: [], models: [] })
+  })
+
+  test('setCallerClaude toggles one family and keeps a stored models list', () => {
+    const c = withExternal()
+    const allowed = setCallerClaude(c, 'qwen4', 'sonnet', true)
+    expect(allowed.callers).toEqual({ qwen4: { claude: ['sonnet'] } })
+    expect(callerRowFor(allowed, 'qwen4')).toEqual({ claude: ['sonnet'], models: ['qwen4', 'qwen38'] })
+    const more = setCallerClaude(allowed, 'qwen4', 'haiku', true)
+    expect(more.callers).toEqual({ qwen4: { claude: ['haiku', 'sonnet'] } })
+    expect(setCallerClaude(more, 'qwen4', 'sonnet', false).callers).toEqual({ qwen4: { claude: ['haiku'] } })
+    // a stored models list is not replaced by a default when claude changes
+    const stored = setCallerClaude(setCallerModel(c, 'qwen4', 'modelx', true), 'qwen4', 'haiku', true)
+    expect(stored.callers).toEqual({ qwen4: { claude: ['haiku'], models: ['qwen4', 'qwen38', 'modelx'] } })
+    expect(c).toEqual(withExternal()) // nothing changed in place
+  })
+
+  test('setCallerModel starts from the defaults and toggles one target', () => {
+    const c = withExternal()
+    const blocked = setCallerModel(c, 'qwen4', 'qwen38', false)
+    expect(blocked.callers).toEqual({ qwen4: { claude: [], models: ['qwen4'] } })
+    const cross = setCallerModel(blocked, 'qwen4', 'modelx', true)
+    expect(cross.callers).toEqual({ qwen4: { claude: [], models: ['qwen4', 'modelx'] } })
+    expect(setCallerModel(cross, 'qwen4', 'modelx', false).callers).toEqual({ qwen4: { claude: [], models: ['qwen4'] } })
+    // toggling a model that is stored does not fall back to defaults
+    const stored = setCallerModel(setCallerModel(c, 'qwen4', 'qwen38', false), 'qwen4', 'qwen38', true)
+    expect(callerRowFor(stored, 'qwen4')).toEqual({ claude: [], models: ['qwen4', 'qwen38'] })
+  })
 })

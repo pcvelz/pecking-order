@@ -27,6 +27,9 @@ const OWN_TEXT: RegExp[] = [...Object.values(MESSAGES), ...Object.values(NOTICES
   }),
 )
 
+// A script that types into the session marks its line with [dm]: nobody typed that.
+export const automatic = (text: string): boolean => /^\s*\[dm\](?=\s|$)/i.test(text)
+
 const PASTED = /<pasted_content\b[^>]*>[\s\S]*?(?:<\/pasted_content[^>]*>|$)/gi
 
 // What the person typed: without pasted blocks and without copies of our own block messages.
@@ -58,7 +61,16 @@ const SENSES = [
 ]
 const pattern = (source: string) => new RegExp(`${BEFORE}(?:${source})`, 'giu')
 const NAMED = SENSES.map(sense => pattern(`${sense}${AFTER}`)) // wherever it stands
-const FORCING = SENSES.map(sense => pattern(`${sense}${AFTER}${FOLLOWS}`))
+// A typed pair the sentence carries on with: "fable high to trim it". After "to" or "and"
+// no second level may follow, so "haiku medium to high" stays unclear; "and" only counts
+// behind a start verb, so "opus high and fast" stays free.
+const CARRY = 'on|in|with|as|so|because|while|when|if|that|this|now|again|once|here|then|only|just|instead|by|from'
+const NOSECOND = `(?!\\s+${LEVEL}${AFTER})`
+const STARTVERB = `(?:dispatch|use|run|start|spawn|launch|send)(?:\\s+(?:please|a|an|one|the|another|my|our))*\\s+`
+const CARRYON = pattern(
+  `${FAMILY}\\s+${LIST}\\s+(?:${CARRY}|to${NOSECOND})${AFTER}|${STARTVERB}${FAMILY}\\s+${LIST}\\s+and${NOSECOND}${AFTER}`,
+)
+const FORCING = [...SENSES.map(sense => pattern(`${sense}${AFTER}${FOLLOWS}`)), CARRYON]
 const WHOLE_PROMPT = new RegExp(`^\\s*(${LEVEL})\\s*[.!]*\\s*$`, 'i')
 
 const levelsIn = (found: string[]) => {

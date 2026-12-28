@@ -186,6 +186,8 @@ describe('the built-in command', () => {
     expect(settings(f)).toEqual({
       env: {
         PECKING_ORDER_RUN: '1',
+        // the key of the model this run is: the gate judges its subagent calls
+        PECKING_ORDER_CALLER_KEY: 'qwen',
         ANTHROPIC_BASE_URL: URL_,
         ANTHROPIC_AUTH_TOKEN: 'local',
         ANTHROPIC_API_KEY: '',
@@ -202,9 +204,19 @@ describe('the built-in command', () => {
         API_TIMEOUT_MS: '86400000',
         CLAUDE_STREAM_IDLE_TIMEOUT_MS: '86400000',
         CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: '1',
+        ANTHROPIC_CUSTOM_HEADERS: 'X-Claude-Code-Root-Provider: anthropic',
         CLAUDE_CODE_MAX_CONTEXT_TOKENS: '131072',
       },
     })
+  })
+
+  // Without the mark a queue in front of the server takes the work of a paid
+  // session for local work and lets every other paid session go first.
+  test("a local run says a paid session waits for it, and never carries that session's own headers", async () => {
+    const f = fake({ env: { HOME: '/home/a b', CLAUDE_CODE_EXECPATH: PROGRAM, ANTHROPIC_CUSTOM_HEADERS: 'X-Gateway-Key: secret' } })
+    await command(f)
+    expect(settings(f).env.ANTHROPIC_CUSTOM_HEADERS).toBe('X-Claude-Code-Root-Provider: anthropic')
+    expect(f.files[file(f, 'settings.json')]).not.toContain('secret')
   })
 
   test('the context size the server reports now wins over the saved one', async () => {
@@ -446,6 +458,8 @@ describe('an external model', () => {
     const parsed = settings(f)
     expect(parsed.apiKeyHelper).toBe(`cat "${KEY}"`)
     expect(parsed.env.PECKING_ORDER_RUN).toBe('1')
+    // the key of the model this run is: the gate judges its subagent calls
+    expect(parsed.env.PECKING_ORDER_CALLER_KEY).toBe('modelx')
     expect(parsed.env.ANTHROPIC_BASE_URL).toBe('https://provider.test/api')
     expect(parsed.env.ANTHROPIC_AUTH_TOKEN).toBe('')
     expect(parsed.env.ANTHROPIC_API_KEY).toBe('')

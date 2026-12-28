@@ -42,6 +42,10 @@
     },
     "keepOnClaude": { "type": "array", "items": { "type": "string" } },
     "wrapperAgents": { "type": "array", "items": { "type": "string" } },
+    "callers": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/callerRow" }
+    },
     "external": {
       "type": "object",
       "additionalProperties": false,
@@ -53,6 +57,23 @@
     }
   },
   "definitions": {
+    "callerRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claude"],
+      "properties": {
+        "claude": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["haiku", "sonnet", "opus", "fable"] },
+          "description": "Claude families this caller may call; absent caller entry means none."
+        },
+        "models": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Keys of localModels this caller may route to; absent means every model of its own kind (local->local, external->external)."
+        }
+      }
+    },
     "profile": {
       "type": "object",
       "additionalProperties": false,

@@ -142,21 +142,54 @@ describe('parsePhrase', () => {
   })
 
   test('extra phrases follow the same rules', () => {
-    const extra = { on: { 'go local': 'qwen4' }, off: ['ignore cq'] }
+    const extra = { on: { 'go local': 'qwen4' }, off: ['go plain'] }
     expect(parse('go local is what they said', extra)).toEqual({ unclear: true })
     expect(parse('can we go local?', extra)).toBeNull()
     expect(parse('no, not opus, go local', extra)).toEqual(session(qwen4))
-    expect(parse('ignore cq, please', extra)).toEqual(session('claude'))
+    expect(parse('go plain, please', extra)).toEqual(session('claude'))
   })
 
   test('extra phrases switch a session', () => {
-    const extra = { on: { 'go local': 'qwen4', 'go nowhere': 'gone' }, off: ['ignore cq'] }
+    const extra = { on: { 'go local': 'qwen4', 'go nowhere': 'gone' }, off: ['go plain'] }
     expect(parse('go local', extra)).toEqual(session(qwen4))
     expect(parse('please GO  LOCAL now', extra)).toEqual(session(qwen4))
     expect(parse('cargo locally', extra)).toBeNull()
     expect(parse('go nowhere', extra)).toBeNull()
     expect(parse("don't go local", extra)).toBeNull()
-    expect(parse('go local, then ignore cq', extra)).toEqual(session('claude'))
+    expect(parse('go local, then go plain', extra)).toEqual(session('claude'))
+  })
+
+  test('built-in phrases back to claude and ignore <model> switch the session to claude', () => {
+    expect(parse('back to claude')).toEqual(session('claude'))
+    expect(parse('use only claude')).toEqual(session('claude'))
+    expect(parse('plain claude')).toEqual(session('claude'))
+    expect(parse('local off')).toEqual(session('claude'))
+    expect(parse('please local off now')).toEqual(session('claude'))
+    expect(parse('Use only Claude, please')).toEqual(session('claude'))
+    expect(parse('Back to Claude, please.')).toEqual(session('claude'))
+    expect(parse("don't back to claude")).toBeNull()
+    expect(parse('can we back to claude?')).toBeNull()
+    expect(parse('back to claude is what they said')).toEqual({ unclear: true })
+
+    expect(parse('ignore qwen4')).toEqual(session('claude'))
+    expect(parse('ignore qwen 4 please')).toEqual(session('claude'))
+    expect(parse('ignore big one')).toEqual(session('claude'))
+    expect(parse('ignore q')).toBeNull()
+    expect(parse('ignore notamodel')).toBeNull()
+    expect(parse('ignore qwen')).toEqual({ ambiguous: ['Qwen4', 'Qwen3.8'] })
+    expect(parse("don't ignore qwen4")).toBeNull()
+  })
+
+  test('stop and resume blocking phrases are session-scoped and ignore negations and questions', () => {
+    for (const text of ['stop blocking subagents', 'stop blocking agents', 'stop blocking subagents please']) {
+      expect(parse(text)).toEqual({ scope: 'session', unblock: true })
+    }
+    for (const text of ['resume blocking subagents', 'start blocking agents', 'block subagents again', 'block agents again']) {
+      expect(parse(text)).toEqual({ scope: 'session', unblock: false })
+    }
+    expect(parse("don't stop blocking subagents")).toBeNull()
+    expect(parse('can you stop blocking agents?')).toBeNull()
+    expect(parse('stop blocking subagents so we test')).toEqual({ unclear: true })
   })
 })
 

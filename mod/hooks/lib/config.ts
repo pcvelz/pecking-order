@@ -1,5 +1,5 @@
 // Shared by the gate and the settings window: no imports from 'claude-code' here.
-import type { Config, Effort, Family, LocalModel, ProfileName, Row } from './types'
+import type { CallerRow, Config, Effort, Family, LocalModel, ProfileName, Row } from './types'
 
 export const FAMILIES: readonly Family[] = ['haiku', 'sonnet', 'opus', 'fable'] // lowest to highest
 export const EFFORTS: readonly Effort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max']
@@ -43,6 +43,7 @@ const localModel = shape({
   runCommand: orNull(isString),
 }, { external: isBoolean, onlyIn: listOf(isString) })
 const external = shape({ url: isString, keyFile: orNull(isString) })
+const callerRow = shape({ claude: listOf(oneOf(...FAMILIES)) }, { models: listOf(isString) })
 const config = shape({
   version: oneOf(1),
   profile: oneOf('normal', 'save'),
@@ -52,7 +53,7 @@ const config = shape({
   localModels: value =>
     mapOf(localModel)(value) && !['claude', 'save', 'normal'].some(key => Object.hasOwn(value as object, key)),
   extraPhrases: shape({ on: mapOf(isString), off: listOf(isString) }),
-}, { keepOnClaude: listOf(isString), wrapperAgents: listOf(isString), external })
+}, { keepOnClaude: listOf(isString), wrapperAgents: listOf(isString), external, callers: mapOf(callerRow) })
 
 /** null when the text is broken or does not follow shared/config.schema.json. */
 export function parseConfig(text: string): Config | null {
@@ -198,6 +199,53 @@ export function modelExternal(c: Config, key: string): boolean {
 // Whether a model can be routed now depends on its own provider.
 export function modelRoutable(c: Config, key: string): boolean {
   return modelExternal(c, key) ? externalOn(c) : c.server.kind !== 'none'
+}
+
+// --- Non-Claude caller permissions (rows below the separator in the menu) ---
+
+export type ResolvedCallerRow = { claude: Family[]; models: string[] }
+
+// Default targets for a caller: every model of its own kind (local -> all local, external -> all external).
+export function defaultCallerModels(c: Config, key: string): string[] {
+  const model = c.localModels[key]
+  if (!model) return []
+  const external = model.external === true
+  return Object.entries(c.localModels)
+    .filter(([, m]) => (m.external === true) === external)
+    .map(([k]) => k)
+}
+
+// Effective row for a non-Claude caller key. Defaults: no Claude families, own-kind models only.
+export function callerRowFor(c: Config, key: string): ResolvedCallerRow {
+  const stored = c.callers?.[key]
+  return {
+    claude: stored ? stored.claude.filter((f, i, list) => list.indexOf(f) === i) : [],
+    models:
+      stored?.models !== undefined
+        ? stored.models.filter((m, i, list) => Object.hasOwn(c.localModels, m) && list.indexOf(m) === i)
+        : defaultCallerModels(c, key),
+  }
+}
+
+function withCaller(c: Config, key: string, change: Partial<CallerRow>): Config {
+  const current = c.callers?.[key]
+  const next: CallerRow = { claude: current?.claude ?? [], ...change }
+  return { ...c, callers: { ...(c.callers ?? {}), [key]: next } }
+}
+
+export function setCallerClaude(c: Config, key: string, family: Family, allowed: boolean): Config {
+  const resolved = callerRowFor(c, key)
+  const claude = allowed
+    ? FAMILIES.filter((f) => f === family || resolved.claude.includes(f))
+    : resolved.claude.filter((f) => f !== family)
+  const storedModels = c.callers?.[key]?.models
+  return withCaller(c, key, { claude, ...(storedModels !== undefined ? { models: storedModels } : {}) })
+}
+
+export function setCallerModel(c: Config, key: string, target: string, allowed: boolean): Config {
+  const models = c.callers?.[key]?.models ?? defaultCallerModels(c, key)
+  const next = allowed ? [...models.filter((m) => m !== target), target] : models.filter((m) => m !== target)
+  return withCaller(c, key, { models: next })
 }
 
 export function anyProvider(c: Config): boolean {

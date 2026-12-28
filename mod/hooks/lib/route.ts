@@ -3,11 +3,12 @@
 // only reads a run's file passes, and any doubt lets the command through.
 import type { EngineInterface } from 'claude-code'
 import { FAMILY_LABEL } from '../generated/contracts'
+import { callerRowFor } from './config'
 import { note } from './activity'
 import { collectHere, sessionRecord } from './gate'
 import { loadConfig, dataDir } from './files'
 import { render, titleOf } from './messages'
-import { nextRoute, type SessionSwitch } from './rules'
+import { callerKeyOf, isOurRun, nextRoute, type SessionSwitch } from './rules'
 import type { Config, Family } from './types'
 
 const RUN_ID = /pecking-order\/runs\/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/g
@@ -39,7 +40,22 @@ export async function oldRunBlocked($: EngineInterface, command: string): Promis
       const model = (route as { model?: unknown })?.model
       if (family === null || typeof model !== 'string') continue
       const row = config.profiles[config.profile].rows[family]
-      if (!(row.blocked ?? []).includes(model)) continue // the other family may still use it
+      const red = (row.blocked ?? []).includes(model) // the other family may still use it
+      // A run of ours answers with its caller's row too: a model the caller may
+      // no longer use is stopped like a red-boxed one, whatever the rows say.
+      let callerKey: string | null = null
+      if (!red && (await isOurRun($))) {
+        callerKey = await callerKeyOf($, config)
+        if (callerKey !== null && (!Object.hasOwn(config.localModels, model) || callerRowFor(config, callerKey).models.includes(model))) {
+          callerKey = null
+        }
+      }
+      if (!red && callerKey === null) continue
+      if (callerKey !== null) {
+        const text = render('callerModel', { caller: titleOf(config, callerKey), model: titleOf(config, model) })
+        await note($, { family, effort: null, verdict: 'block', text: text.split('\n')[0]! })
+        return text
+      }
       here ??= await collectHere($)
       sw ??= (await sessionRecord($))?.sw ?? null
       const next = nextRoute(config, family, sw, here)

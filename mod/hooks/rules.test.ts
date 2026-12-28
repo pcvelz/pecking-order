@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DEFAULT_CONFIG } from './generated/contracts'
-import { decide, effortOf, isLocalSession, isOurRun,type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
+import { callerKeyOf, decide, effortOf, isLocalSession, isOurRun,type Call, type Decision, type SessionSwitch, type Typed } from './lib/rules'
 import type { Config, Effort, Family, LocalModel } from './lib/types'
 
 const FAMILIES: Family[] = ['haiku', 'sonnet', 'opus', 'fable']
@@ -62,6 +62,21 @@ describe('rule 1: a session on a local model', () => {
     expect(await isOurRun(withEnv('1'))).toBe(true)
     expect(await isOurRun(withEnv('0'))).toBe(false)
     expect(await isOurRun(withEnv(undefined))).toBe(false)
+  })
+
+  test('callerKeyOf: the env mark wins, else the model is matched by key, id or nickname', async () => {
+    const c = config(c => {
+      c.localModels.qwen38 = { ...c.localModels.qwen4!, id: 'q38', title: 'Qwen3.8', nicknames: ['qwen'] }
+    })
+    const env = (values: Record<string, string>) => ({ env: { get: async (name: string) => values[name] } })
+    expect(await callerKeyOf(env({ PECKING_ORDER_CALLER_KEY: 'qwen4' }), c)).toBe('qwen4')
+    expect(await callerKeyOf(env({ PECKING_ORDER_CALLER_KEY: 'nope' }), c, 'q38')).toBe('qwen38') // unknown mark falls back
+    expect(await callerKeyOf(env({}), c, 'q38')).toBe('qwen38') // by id
+    expect(await callerKeyOf(env({}), c, 'qwen4')).toBe('qwen4') // by key
+    expect(await callerKeyOf(env({}), c, 'qwen')).toBe('qwen38') // by nickname
+    expect(await callerKeyOf(env({ ANTHROPIC_DEFAULT_HAIKU_MODEL: 'q4' }), c)).toBe('qwen4') // a run names its own id there
+    expect(await callerKeyOf(env({}), c, 'claude-sonnet-5-6')).toBeNull()
+    expect(await callerKeyOf(env({}), c)).toBeNull()
   })
 })
 
@@ -520,5 +535,175 @@ describe('a red box: a blocked model is skipped, on the row and on the switch', 
       c.profiles.save.rows.haiku = { effort: 'medium', local: 'qwen4', lastLocal: 'qwen4' }
     })
     expect(verdict(run({ effort: 'max' }, {}, null, c))).toBe('local:row:qwen4')
+  })
+})
+
+describe('rule 1: a caller that is one of the configured models', () => {
+  const MODELX: LocalModel = {
+    id: 'vendor/model-name',
+    title: 'Model X',
+    context: 0,
+    loadsOnDemand: true,
+    nicknames: [],
+    runCommand: null,
+    external: true,
+  }
+
+  // qwen4 and qwen38 are local, modelx is external.
+  const both = config(c => {
+    c.external = { url: 'https://provider.test/api', keyFile: null }
+    c.localModels.qwen38 = { ...c.localModels.qwen4!, id: 'q38', title: 'Qwen3.8' }
+    c.localModels.modelx = MODELX
+  })
+  const local = { callerIsLocal: true, caller: null, callerKey: 'qwen4' }
+  const external = { callerIsLocal: true, caller: null, callerKey: 'modelx' }
+
+  test('a local caller reaches every local model, itself included', () => {
+    expect(verdict(run({ ...local, target: 'qwen4' }, {}, null, both))).toBe('allow')
+    expect(verdict(run({ ...local, target: 'q4' }, {}, null, both))).toBe('allow') // its own id
+    expect(verdict(run({ ...local, target: 'qwen38' }, {}, null, both))).toBe('allow')
+    expect(verdict(run({ ...local, target: 'q38' }, {}, null, both))).toBe('allow') // another local model by id
+  })
+
+  test('for a local caller a bare family name and no name are its own model', () => {
+    // inside a run ANTHROPIC_DEFAULT_*_MODEL is the run's own model id, so a
+    // family name resolves to the caller itself
+    for (const target of ['haiku', 'sonnet', 'opus', 'fable', null, '']) {
+      expect(verdict(run({ ...local, target }, {}, null, both)), String(target)).toBe('allow')
+    }
+  })
+
+  test('a local caller is refused external models, Claude and unknown models', () => {
+    expect(run({ ...local, target: 'modelx' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Model X' },
+    })
+    expect(run({ ...local, target: 'vendor/model-name' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Model X' },
+    })
+    expect(run({ ...local, target: 'claude-sonnet-5-6' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerClaude',
+      vars: { caller: 'Qwen4', family: 'Sonnet' },
+    })
+    expect(run({ ...local, target: 'anthropic/claude-sonnet-4.5' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerClaude',
+      vars: { caller: 'Qwen4', family: 'Sonnet' },
+    })
+    expect(run({ ...local, target: 'mystery-model' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'mystery-model' },
+    })
+  })
+
+  test('an external caller reaches external models and its own model for a family name; local and Claude are refused', () => {
+    expect(verdict(run({ ...external, target: 'modelx' }, {}, null, both))).toBe('allow')
+    expect(verdict(run({ ...external, target: 'vendor/model-name' }, {}, null, both))).toBe('allow')
+    expect(verdict(run({ ...external, target: 'haiku' }, {}, null, both))).toBe('allow')
+    expect(verdict(run({ ...external, target: null }, {}, null, both))).toBe('allow')
+    expect(run({ ...external, target: 'qwen4' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Model X', model: 'Qwen4' },
+    })
+    expect(run({ ...external, target: 'claude-opus-5-5' }, {}, null, both)).toEqual({
+      verdict: 'block',
+      message: 'callerClaude',
+      vars: { caller: 'Model X', family: 'Opus' },
+    })
+  })
+
+  test('a stored caller row overrides the defaults, both ways', () => {
+    const c = config(c => {
+      c.localModels.modelx = MODELX
+      c.callers = { qwen4: { claude: ['sonnet'], models: ['modelx'] } }
+    })
+    expect(verdict(run({ ...local, target: 'claude-sonnet-5-6' }, {}, null, c))).toBe('allow')
+    expect(run({ ...local, target: 'claude-haiku-5-5' }, {}, null, c)).toEqual({
+      verdict: 'block',
+      message: 'callerClaude',
+      vars: { caller: 'Qwen4', family: 'Haiku' },
+    })
+    expect(verdict(run({ ...local, target: 'modelx' }, {}, null, c))).toBe('allow') // cross-kind, listed
+    expect(run({ ...local, target: 'qwen4' }, {}, null, c)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Qwen4' },
+    })
+    expect(run({ ...local, target: 'haiku' }, {}, null, c)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Qwen4' },
+    })
+  })
+
+  test('unblock=true lifts every block, including caller rows and Claude limits', () => {
+    expect(decide(call({ family: 'fable', effort: 'high' }), config(), null, NOTHING, null, true)).toEqual({
+      verdict: 'allow',
+      rule: 'unblockSession',
+    })
+    expect(decide(call({ ...local, target: 'claude-sonnet-5-6' }), config(), null, NOTHING, null, true)).toEqual({
+      verdict: 'allow',
+      rule: 'unblockSession',
+    })
+  })
+
+  test('Block forks also holds for a local or external caller, and typing fork lifts it once', () => {
+    const forkCall = call({ ...local, type: 'fork', target: null })
+    expect(decide(forkCall, both, null, NOTHING)).toEqual({ verdict: 'block', message: 'fork', vars: {} })
+    expect(decide(forkCall, both, null, { ...NOTHING, fork: true })).toEqual({ verdict: 'allow', rule: 'callerSelf' })
+    const openForks = config(c => {
+      c.localModels = both.localModels
+      c.external = both.external
+      c.profiles.normal.blockForks = false
+    })
+    expect(decide(forkCall, openForks, null, NOTHING)).toEqual({ verdict: 'allow', rule: 'callerSelf' })
+  })
+
+  test('models: [] means no targets at all, not the defaults', () => {
+    const c = config(c => {
+      c.callers = { qwen4: { claude: [], models: [] } }
+    })
+    expect(run({ ...local, target: 'qwen4' }, {}, null, c)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Qwen4' },
+    })
+    expect(run({ ...local, target: 'haiku' }, {}, null, c)).toEqual({
+      verdict: 'block',
+      message: 'callerModel',
+      vars: { caller: 'Qwen4', model: 'Qwen4' },
+    })
+  })
+
+  test('a target that only runs in other folders is refused, in its folder it is allowed', () => {
+    const c = config(c => {
+      c.localModels.qwen38 = { ...c.localModels.qwen4!, id: 'q38', title: 'Qwen3.8', onlyIn: ['/work/allowed'] }
+    })
+    const elsewhere = { folders: ['/elsewhere'], home: '/home/u', windows: false }
+    const allowed = { folders: ['/work/allowed'], home: '/home/u', windows: false }
+    const ask = (here: typeof elsewhere) => decide(call({ ...local, target: 'qwen38' }), c, null, typed({}), here)
+    expect(ask(elsewhere)).toEqual({ verdict: 'block', message: 'callerFolder', vars: { model: 'Qwen3.8' } })
+    expect(verdict(ask(allowed))).toBe('allow')
+  })
+
+  test('the caller rows apply on top of the localSession exemption; the session switch and typed words do not reroute a caller', () => {
+    // a switch set inside the run does not lift its caller row
+    expect(verdict(run({ ...local, target: 'modelx' }, {}, { target: 'modelx', at: 5 }, both))).toBe('callerModel')
+    expect(verdict(run({ ...local, target: 'qwen38' }, { families: ['sonnet'] }, null, both))).toBe('allow')
+  })
+
+  test('an unmatched caller keeps the localSession exemption, whatever it asks for', () => {
+    for (const callerKey of [undefined, null, 'nope'] as const) {
+      expect(run({ callerIsLocal: true, caller: null, callerKey, target: 'claude-sonnet-5-6', family: 'sonnet' }), String(callerKey)).toEqual({
+        verdict: 'allow',
+        rule: 'localSession',
+      })
+    }
   })
 })

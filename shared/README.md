@@ -34,6 +34,9 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `keepOnClaude`: agent types that are never sent to a local or external model, for example agents that need a browser. Optional.
 - `wrapperAgents`: agent types that run on Haiku only to start another program, for example one that asks another provider.
   They stay on Claude, also start from a Haiku session (not from a Haiku subagent), and a typed effort does not apply to them. Haiku's own limits do. Optional.
+- `callers.<key>`: limits for a session running as non-Claude model `<key>` (a key in `localModels`) when it starts subagents. Optional.
+  - `callers.<key>.claude`: Claude families (`haiku`, `sonnet`, `opus`, `fable`) this caller may call; absent caller entry means none (`[]`), so all Claude calls are blocked by default.
+  - `callers.<key>.models`: keys in `localModels` this caller may route to. Absent `models` (or absent `callers.<key>`) defaults to every model of its own kind: local callers reach all local models (itself included), external callers reach all external models. Cross-kind targets and Claude models not listed are refused.
 
 ## The external provider's key
 

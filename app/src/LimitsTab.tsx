@@ -2,7 +2,7 @@
 import * as React from 'react'
 
 import { DEFAULT_CONFIG, HELP, SERVER_LABEL } from '../../mod/hooks/generated/contracts.ts'
-import { FAMILIES, modelExternal, nextBox, pickEffort, pickExternal, pickLocal, pickProfile, setBox } from '../../mod/hooks/lib/config.ts'
+import { FAMILIES, modelExternal, nextBox, pickEffort, pickExternal, pickLocal, pickProfile, setBox, setCallerClaude, setCallerModel } from '../../mod/hooks/lib/config.ts'
 import { isReserved, removeModel, addExternalModel, type Offered } from '../../mod/hooks/lib/models.ts'
 import { hostOf } from '../../mod/hooks/lib/messages.ts'
 import type { Config, Family, ProfileName, Server } from '../../mod/hooks/lib/types.ts'
@@ -335,6 +335,8 @@ export function LimitsTab({
             onLocal={clickBox}
             onExternal={clickBox}
             onRename={rename}
+            onCallerClaude={(callerKey, family, allowed) => void apply((c) => setCallerClaude(c, callerKey, family, allowed))}
+            onCallerModel={(callerKey, targetKey, allowed) => void apply((c) => setCallerModel(c, callerKey, targetKey, allowed))}
           />
           {renameNotice && (
             <div role="alert" className="font-medium text-warn">
