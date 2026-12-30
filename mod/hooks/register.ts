@@ -4,6 +4,7 @@ import { FAMILY_LABEL } from './generated/contracts'
 import { dropOldActivity, note, noteGate, noteUsage } from './lib/activity'
 import { judge, showStatus, typedMessage } from './lib/gate'
 import { prepareLocal } from './lib/local-run'
+import { installMenu } from './lib/menu'
 import { localDeny, notice, render, titleOf } from './lib/messages'
 import { oldRunBlocked } from './lib/route'
 import { effortOf } from './lib/rules'
@@ -29,6 +30,7 @@ export const register: Register = on => {
     await noteGate($)
     await showStatus($)
     await dropOldActivity($)
+    await installMenu($, e.isInteractive)
     return result
   })
 

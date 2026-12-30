@@ -7,7 +7,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 
 - `version`: always 1.
 - `profile`: the profile in use, `normal` or `save`.
-- `profiles.<name>.onlyLowerModels`: a subagent must use a lower model than its caller (haiku, sonnet, opus, fable).
+- `profiles.<name>.onlyLowerModels`: a subagent must use a cheaper model than its caller (cheapest first: haiku, sonnet, opus, fable).
 - `profiles.<name>.blockForks`: forks are blocked.
 - `profiles.<name>.rows.<family>`: one row each for `haiku`, `sonnet`, `opus` and `fable`.
 - `rows.<family>.effort`: highest effort allowed: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Kept while `local` or `external` is set.

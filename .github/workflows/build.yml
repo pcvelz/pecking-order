@@ -55,7 +55,37 @@ jobs:
 
       - run: npm ci
       - run: npm test
-      - run: npm run tauri build -- ${{ matrix.build }}
+      - name: Build
+        if: runner.os != 'macOS'
+        run: npm run tauri build
+
+      # Signed and notarized when the secrets are there. A release never goes out without them.
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -n "$CERTIFICATE" ] && [ -n "$CERTIFICATE_PASSWORD" ] && [ -n "$IDENTITY" ] \
+            && [ -n "$NOTARY_KEY" ] && [ -n "$NOTARY_KEY_ID" ] && [ -n "$NOTARY_ISSUER" ]; then
+            (umask 077 && printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8")
+            trap 'rm -f "$RUNNER_TEMP/notary.p8"' EXIT
+            export APPLE_CERTIFICATE="$CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$CERTIFICATE_PASSWORD"
+            export APPLE_SIGNING_IDENTITY="$IDENTITY"
+            export APPLE_API_KEY="$NOTARY_KEY_ID" APPLE_API_ISSUER="$NOTARY_ISSUER"
+            export APPLE_API_KEY_PATH="$RUNNER_TEMP/notary.p8"
+            echo "NOTARIZED=1" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "::error::a release needs all six APPLE_ secrets"
+            exit 1
+          else
+            echo "::warning::not signed: one or more APPLE_ secrets are missing"
+          fi
+          npm run tauri build -- ${{ matrix.build }}
       - run: cargo test --release
         working-directory: app/src-tauri
 
@@ -68,6 +98,10 @@ jobs:
             macOS)
               app="src-tauri/target/universal-apple-darwin/release/bundle/macos/Pecking Order.app"
               codesign --verify --deep --strict --verbose=2 "$app"
+              if [ "${NOTARIZED:-}" = 1 ]; then
+                xcrun stapler validate "$app"
+                spctl --assess --type execute --verbose=2 "$app"
+              fi
               lipo "$app/Contents/MacOS/pecking-order" -verify_arch arm64 x86_64
               ditto -c -k --keepParent "$app" "download/$name-macos.zip" ;;
             Windows) cp src-tauri/target/release/bundle/nsis/*-setup.exe "download/$name-windows-x64-setup.exe" ;;

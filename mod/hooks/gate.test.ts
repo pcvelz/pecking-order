@@ -474,7 +474,7 @@ describe('the second judgement, on what really runs', () => {
     expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
     expect(w.requests).toEqual([])
     expect(w.activity()).toEqual([
-      { at: NOW, project: 'my project', family: 'sonnet', effort: 'low', verdict: 'block', text: 'Blocked: a Sonnet session may only start a lower model, not Sonnet.' },
+      { at: NOW, project: 'my project', family: 'sonnet', effort: 'low', verdict: 'block', text: 'Blocked: a Sonnet session may only start a cheaper model, not Sonnet.' },
     ])
   })
 

@@ -36,7 +36,7 @@ describe('Limits tab', () => {
   it('both checkboxes save at once', async () => {
     const backend = new FakeBackend(sample())
     const user = await open(backend)
-    await user.click(screen.getByRole('checkbox', { name: 'Subagents must be a lower model than the caller' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Cheaper models only' }))
     await user.click(screen.getByRole('checkbox', { name: 'Block forks' }))
     await waitFor(() => expect(backend.config.profiles.normal.blockForks).toBe(false))
     expect(backend.config.profiles.normal.onlyLowerModels).toBe(false)

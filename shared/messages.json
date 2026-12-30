@@ -33,8 +33,8 @@
     "Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead."
   ],
   "notLower": [
-    "Blocked: a {caller} session may only start a lower model, not {family}.",
-    "Use a lower model, or do the work yourself."
+    "Blocked: a {caller} session may only start a cheaper model, not {family}.",
+    "Use a cheaper model, or do the work yourself."
   ],
   "effortNone": [
     "Blocked: {family} subagents are off.",

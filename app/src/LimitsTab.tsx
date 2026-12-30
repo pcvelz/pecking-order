@@ -347,7 +347,7 @@ export function LimitsTab({
 
         <Section>
           <Rule help={HELP.onlyLowerModels} checked={profile.onlyLowerModels} onChange={(v) => setRule('onlyLowerModels', v)}>
-            Subagents must be a lower model than the caller
+            Cheaper models only
           </Rule>
           <Rule help={HELP.blockForks} checked={profile.blockForks} onChange={(v) => setRule('blockForks', v)}>
             Block forks

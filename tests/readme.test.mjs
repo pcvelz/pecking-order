@@ -71,7 +71,7 @@ const SECOND_LINES = {
   sessionSwitch: RUN,
   serverDown: 'Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead.',
   modelMissing: 'Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead.',
-  notLower: 'Use a lower model, or do the work yourself.',
+  notLower: 'Use a cheaper model, or do the work yourself.',
   effortNone: 'Use another model. Only the user can allow it, by typing "{family}".',
   effortTooHigh: 'Send it again with effort {max} or lower.',
   typedEffort: 'Send it again with effort {max}.',
@@ -91,14 +91,16 @@ test('the second lines of the messages are the ones the README was written for',
 
 const defaults = JSON.parse(text('shared/default-config.json'))
 
-test('the limits in the intro are the defaults', () => {
+test('the out of the box limits are the defaults', () => {
   const { onlyLowerModels, blockForks, rows } = defaults.profiles[defaults.profile]
   assert.ok(onlyLowerModels && blockForks && rows.fable.effort === 'none')
   assert.equal(rows.sonnet.effort, rows.haiku.effort)
-  const sentence =
-    'a subagent must use a lower model than its caller, forks are blocked, there are no Fable subagents, ' +
-    `Opus subagents run at ${rows.opus.effort} effort at most, and Sonnet and Haiku at ${rows.sonnet.effort}.`
-  assert.ok(readme().includes(sentence), sentence)
+  const list = [
+    '- A model can only start cheaper models, never itself or a more expensive one like Fable.',
+    `- Opus at ${rows.opus.effort} effort at most, Sonnet and Haiku at ${rows.sonnet.effort}.`,
+    '- No forks.',
+  ].join('\n')
+  assert.ok(readme().includes(list), list)
 })
 
 test('the Profiles table is the defaults', () => {
