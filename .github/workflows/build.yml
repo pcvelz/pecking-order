@@ -1,7 +1,8 @@
 name: build
 
 # Three systems take long to build: by hand, when the menu changes on dev, or for a version tag.
-# A tag also makes a draft release of what was built; a person reads it and publishes it.
+# A new version on dev also gets its signed menu put into the plugin (job menu). A tag also
+# makes a draft release of what was built; a person reads it and publishes it.
 on:
   workflow_dispatch:
   push:
@@ -85,7 +86,8 @@ jobs:
           else
             echo "::warning::not signed: one or more APPLE_ secrets are missing"
           fi
-          npm run tauri build -- ${{ matrix.build }}
+          # no home folder paths in a program that ends up in the repo
+          RUSTFLAGS="--remap-path-prefix=$HOME=/build" npm run tauri build -- ${{ matrix.build }}
       - run: cargo test --release
         working-directory: app/src-tauri
 
@@ -197,6 +199,64 @@ jobs:
           name: app-${{ matrix.os }}
           path: app/download/
           if-no-files-found: error
+
+  # The plugin carries the signed menu, and a menu is installed once per version. So a version
+  # that is new on dev gets its menu here; until then the check of that commit is red.
+  menu:
+    if: github.ref == 'refs/heads/dev' && github.repository == 'pcvelz/pecking-order'
+    needs: window
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APP: mod/menu/macos/Pecking Order.app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+      - name: Is this version's menu in the plugin?
+        id: menu
+        run: |
+          have=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")
+          want=$(node -p "require('./package.json').version")
+          echo "in the plugin: $have, this version: $want"
+          if [ "$have" != "$want" ]; then echo "version=$want" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: steps.menu.outputs.version
+        with:
+          name: app-macos-15
+          path: ${{ runner.temp }}/built
+      - name: Put the signed menu into the plugin
+        if: steps.menu.outputs.version
+        run: |
+          rm -rf "$APP"
+          ditto -x -k "$RUNNER_TEMP"/built/*-macos.zip mod/menu/macos
+          npm ci
+          npm test
+          npm run scrub
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- mod/menu/macos
+          git commit -m "build: the signed menu of ${{ steps.menu.outputs.version }}"
+      # What people get is what git holds: a signature that git broke must not go out.
+      - name: The menu in git is signed and notarized
+        if: steps.menu.outputs.version
+        run: |
+          git archive HEAD mod/menu/macos | tar -x -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/$APP"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+      # Refused when dev moved on meanwhile. A push of this token starts no workflow, so ask for the check.
+      - name: Push
+        if: steps.menu.outputs.version
+        run: |
+          git push origin HEAD:dev
+          gh workflow run check.yml --ref dev
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
