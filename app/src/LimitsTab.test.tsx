@@ -302,6 +302,67 @@ describe('Limits tab', () => {
     expect(Object.keys(backend.config.localModels)).toHaveLength(2)
   })
 
+  it('the offline switch saves for the profile in use', async () => {
+    const backend = new FakeBackend(sample())
+    const user = await open(backend)
+    const rule = () => screen.getByRole('checkbox', { name: 'Use Claude when local is offline' })
+    expect((rule() as HTMLInputElement).checked).toBe(false)
+    await user.hover(screen.getByText('Use Claude when local is offline'))
+    expect((await screen.findByRole('tooltip')).textContent).toBe(HELP.claudeWhenOffline)
+    await user.click(rule())
+    await waitFor(() => expect(backend.config.profiles.normal.claudeWhenOffline).toBe(true))
+    expect(backend.config.profiles.save.claudeWhenOffline).toBe(false)
+  })
+
+  it('a server that stopped shows offline, and Claude stands in on the row', async () => {
+    const config = sample()
+    config.profiles.normal.claudeWhenOffline = true
+    config.profiles.normal.rows.haiku.local = 'qwen4'
+    const backend = new FakeBackend(config)
+    backend.serves = null
+    await open(backend)
+    expect((await screen.findByText('offline')).className).toContain('text-warn')
+    expect(box('Haiku', 'medium').dataset.state).toBe('active')
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('waiting')
+  })
+
+  it('a server that loads a model is neither connected nor offline, and nothing is greyed', async () => {
+    const config = sample()
+    config.profiles.normal.claudeWhenOffline = true
+    config.profiles.normal.rows.haiku.local = 'qwen4'
+    const backend = new FakeBackend(config)
+    backend.busy = true
+    const user = await open(backend)
+    await user.click(button('Local'))
+    expect((await screen.findByRole('status')).textContent).toBe('loading a model')
+    expect(screen.queryByText('offline')).toBeNull()
+    expect(box('Haiku', 'Qwen4').dataset.missing).toBeUndefined()
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('active')
+    expect(box('Haiku', 'medium').dataset.state).toBe('remembered')
+  })
+
+  it('asks the server again every 30 s while the panel is in view, and keeps the last answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    try {
+      const backend = new FakeBackend(sample())
+      render(<App backend={backend} />)
+      await vi.waitFor(() => expect(backend.asked).toHaveLength(1))
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(backend.asked).toHaveLength(2)
+      backend.serves = null
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.waitFor(() => expect(screen.getByText('offline')).toBeTruthy())
+
+      focus.mockReturnValue(false) // the panel is put away
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(backend.asked).toHaveLength(3)
+    } finally {
+      focus.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('Reset clears the red boxes of the profile', async () => {
     const config = sample()
     config.profiles.normal.rows.haiku = { effort: 'medium', local: null, lastLocal: 'qwen4', blocked: ['qwen4'] }

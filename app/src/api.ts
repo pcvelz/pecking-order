@@ -7,7 +7,7 @@ import { DEFAULT_CONFIG } from '../../mod/hooks/generated/contracts.ts'
 import { externalOn, parseConfig } from '../../mod/hooks/lib/config.ts'
 import { externalBase } from '../../mod/hooks/lib/local-run.ts'
 import { isOffered, mergeExternalListing, mergeListing, type Offered } from '../../mod/hooks/lib/models.ts'
-import { listOffered } from '../../mod/hooks/lib/server.ts'
+import { isBusy, listOffered } from '../../mod/hooks/lib/server.ts'
 import type { Config } from '../../mod/hooks/lib/types.ts'
 
 /** The file was no longer what the writer expected. */
@@ -126,29 +126,45 @@ export function createWriter(backend: Backend) {
   }
 }
 
-/** What the server lists, asked the way the gate asks; null when it does not respond. */
-export async function askServer(backend: Backend, config: Config): Promise<Offered[] | null> {
+/** How the shell words a 503, with what the server said after it. */
+const UNAVAILABLE = /the server answered 503[^:]*: ([\s\S]*)$/
+
+/** What the server lists, asked the way the gate asks; 'busy' while it loads a model, null when it does not respond. */
+export async function askServer(backend: Backend, config: Config): Promise<Offered[] | 'busy' | null> {
   const { kind } = config.server
   if (kind === 'none') return null
   const answers: unknown[] = []
+  let busy = false
   const engine = {
     http: {
       fetch: async (url: string, { timeoutMs }: { timeoutMs: number }) => {
-        const body = await backend.getJson(url, timeoutMs)
+        let body: unknown
+        try {
+          body = await backend.getJson(url, timeoutMs)
+        } catch (error) {
+          const text = UNAVAILABLE.exec(String(error))?.[1]
+          if (text === undefined) throw error
+          busy ||= isBusy(503, text)
+          return { status: 503, text }
+        }
         answers.push(body)
         return { status: 200, text: JSON.stringify(body) }
       },
     },
   }
-  if ((await listOffered(engine, config)) === null) return null
+  const offered = await listOffered(engine, config)
+  if (busy) return 'busy'
+  if (offered === null) return null
   return answers.flatMap((body) => mergeListing(kind, body))
 }
 
 /** The keys of config.localModels that can be asked for. */
-export function offeredKeys(config: Config, listed: Offered[] | null, externalUsable = externalOn(config)): string[] {
+export function offeredKeys(config: Config, listed: Offered[] | 'busy' | null, externalUsable = externalOn(config)): string[] {
   return Object.entries(config.localModels)
     .filter(([, model]) =>
-      model.external === true ? externalUsable : listed !== null && (model.loadsOnDemand || isOffered(model, listed)),
+      model.external === true
+        ? externalUsable
+        : listed === 'busy' || (listed !== null && (model.loadsOnDemand || isOffered(model, listed))),
     )
     .map(([key]) => key)
 }

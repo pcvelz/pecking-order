@@ -4,7 +4,7 @@ import { callerKeyOf, decide, effortOf, isLocalSession, isOurRun,type Call, type
 import type { Config, Effort, Family, LocalModel } from './lib/types'
 
 const FAMILIES: Family[] = ['haiku', 'sonnet', 'opus', 'fable']
-const NOTHING: Typed = { fork: false, families: [], effort: null }
+const NOTHING: Typed = { fork: false, families: [], efforts: {} }
 
 const config = (change: (c: Config) => void = () => {}): Config => {
   const c = structuredClone(DEFAULT_CONFIG)
@@ -209,17 +209,17 @@ describe('wrapperAgents: agent types that hand the work to another program', () 
   })
 
   test('a typed effort is meant for the other program', () => {
-    expect(verdict(run(wrapper, { effort: 'high' }, null, c))).toBe('allow')
+    expect(verdict(run(wrapper, { efforts: { haiku: 'high' } }, null, c))).toBe('allow')
   })
 
   test("Haiku's own limits still hold", () => {
     expect(verdict(run({ ...wrapper, effort: 'high' }, {}, null, c))).toBe('effortTooHigh')
-    expect(verdict(run({ ...wrapper, effort: 'high' }, { effort: 'high' }, null, c))).toBe('effortTooHigh')
+    expect(verdict(run({ ...wrapper, effort: 'high' }, { efforts: { haiku: 'high' } }, null, c))).toBe('effortTooHigh')
   })
 
   test('on another model than Haiku it is an ordinary subagent', () => {
     expect(verdict(run({ ...wrapper, caller: 'opus', family: 'opus', effort: 'low' }, {}, null, c))).toBe('notLower')
-    expect(verdict(run({ ...wrapper, caller: 'opus', family: 'sonnet' }, { effort: 'high' }, null, c))).toBe('typedEffort')
+    expect(verdict(run({ ...wrapper, caller: 'opus', family: 'sonnet' }, { efforts: { sonnet: 'high' } }, null, c))).toBe('typedEffort')
   })
 })
 
@@ -277,12 +277,12 @@ describe('rule 6: effort none', () => {
   test('holds at spawn, where effort does not', () => {
     expect(verdict(run({ via: 'spawn', caller: 'opus', family: 'fable' }, {}, null, config(c => (c.profiles.normal.onlyLowerModels = false))))).toBe('effortNone')
     expect(verdict(run({ via: 'spawn', family: 'haiku', effort: 'max' }))).toBe('allow')
-    expect(verdict(run({ via: 'spawn', family: 'haiku', effort: null }, { effort: 'high' }))).toBe('allow')
+    expect(verdict(run({ via: 'spawn', family: 'haiku', effort: null }, { efforts: { haiku: 'high' } }))).toBe('allow')
   })
 })
 
 describe('rule 7: typed effort', () => {
-  const t = { families: ['opus' as const], effort: 'high' as const }
+  const t = { families: ['opus' as const], efforts: { opus: 'high' as const } }
 
   test('the typed level is allowed above the row', () => {
     expect(verdict(run({ family: 'opus', effort: 'high' }, t))).toBe('allow')
@@ -296,8 +296,20 @@ describe('rule 7: typed effort', () => {
     })
   })
 
-  test('max never counts', () => {
-    expect(verdict(run({ effort: 'xhigh' }, { effort: 'max' }))).toBe('effortTooHigh')
+  test('from a session on that model itself: that level only', () => {
+    expect(verdict(run({ caller: 'opus', family: 'opus', effort: 'high' }, t))).toBe('allow')
+    expect(verdict(run({ caller: 'opus', family: 'opus', effort: 'xhigh' }, t))).toBe('typedEffort')
+  })
+
+  test('the name alone keeps the maximum of the row', () => {
+    const named = { families: ['opus' as const] }
+    expect(verdict(run({ caller: 'opus', family: 'opus', effort: 'low' }, named))).toBe('allow')
+    expect(verdict(run({ caller: 'opus', family: 'opus', effort: 'medium' }, named))).toBe('effortTooHigh')
+  })
+
+  test('holds for its own model only', () => {
+    expect(verdict(run({ family: 'haiku', effort: 'low' }, t))).toBe('allow')
+    expect(verdict(run({ family: 'haiku', effort: 'high' }, t))).toBe('effortTooHigh')
   })
 })
 
@@ -316,7 +328,7 @@ describe('rule 8: the row maximum', () => {
 
   test('an unknown effort is allowed and marked', () => {
     expect(run({ effort: null })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
-    expect(run({ effort: null }, { effort: 'high' })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
+    expect(run({ effort: null }, { efforts: { haiku: 'high' } })).toEqual({ verdict: 'allow', rule: 'effortUnknown' })
   })
 })
 

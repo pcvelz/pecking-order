@@ -75,8 +75,11 @@ fn get_json(url: String, timeout_ms: u64) -> Result<Value, String> {
         .into();
     let mut answer = agent.get(&url).call().map_err(|error| error.to_string())?;
     // as the gate: only 200 is an answer, so not a redirect or an error page either
-    if answer.status() != 200 {
-        return Err(format!("the server answered {}", answer.status()));
+    let status = answer.status();
+    if status != 200 {
+        // a 503 says why: a server that is loading a model is not down
+        let why = if status == 503 { answer.body_mut().read_to_string().unwrap_or_default() } else { String::new() };
+        return Err(format!("the server answered {status}: {why}"));
     }
     answer.body_mut().read_json().map_err(|error| error.to_string())
 }
@@ -283,6 +286,19 @@ mod tests {
             let answer = get_json(format!("http://127.0.0.1:{}/v1/models", port), 3000);
             assert_eq!(answer.is_ok(), good, "{}: {:?}", status, answer);
         }
+    }
+
+    #[test]
+    fn a_503_carries_what_the_server_said() {
+        let here = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = here.local_addr().unwrap().port();
+        let body = "{\"error\":\"Loading model\"}";
+        serve(
+            here,
+            format!("HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body),
+        );
+        let error = get_json(format!("http://127.0.0.1:{}/v1/models", port), 3000).unwrap_err();
+        assert_eq!(error, format!("the server answered 503 Service Unavailable: {body}"));
     }
 
     #[test]

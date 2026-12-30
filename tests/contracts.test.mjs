@@ -168,6 +168,10 @@ const MESSAGES = {
     'Blocked: {family} is routed to {model}, but the {server} server at {url} is not responding.',
     `Start the server, or ${PICK} Do not use another model instead.`,
   ],
+  serverBusy: [
+    'Blocked: {family} is routed to {model}. {server} is loading a model.',
+    'Try again shortly. Do not use another model instead.',
+  ],
   modelMissing: [
     'Blocked: {family} is routed to {model}. {server} is running but does not offer that model.',
     `Load the model, or ${PICK} Do not use another model instead.`,
@@ -219,6 +223,7 @@ const PLACEHOLDERS = {
   externalNotReady: ['family', 'model', 'reason'],
   sessionSwitch: ['command', 'model', 'resume', 'tool'],
   serverDown: ['family', 'model', 'server', 'url'],
+  serverBusy: ['family', 'model', 'server'],
   modelMissing: ['family', 'model', 'server'],
   notLower: ['caller', 'family'],
   effortNone: ['family'],

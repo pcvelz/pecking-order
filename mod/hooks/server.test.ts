@@ -104,6 +104,25 @@ describe('check', () => {
     expect(await check(fake({ [V1]: 'silent' }).$, splash, wanted)).toBe('down')
   })
 
+  test('a 503 that names a swap or a load is busy; every other 503 is down', async () => {
+    for (const text of ['a swap is running', '{"error":{"message":"LOADING MODEL"}}']) {
+      const answers = { [V1]: { status: 503, text } }
+      expect(await check(fake(answers).$, splash, model('wanted'))).toBe('busy')
+      expect(await check(fake(answers).$, splash, model('wanted', true))).toBe('ok')
+    }
+    expect(await check(fake({ [V1]: { status: 503, text: 'overloaded' } }).$, splash, model('wanted'))).toBe('down')
+    expect(await check(fake({ [V1]: { status: 500, text: 'Loading model' } }).$, splash, model('wanted'))).toBe('down')
+    const router = fake({ [V1]: listing('other'), [ROUTER]: { status: 503, text: 'Loading model' } })
+    expect(await check(router.$, llama, model('wanted'))).toBe('busy')
+  })
+
+  test('a busy server hides no model in listOffered', async () => {
+    const busy = { status: 503, text: 'Loading model' }
+    const config: Config = { ...DEFAULT_CONFIG, server: llama, localModels: { a: model('one'), b: model('two') } }
+    expect(await listOffered(fake({ [V1]: busy }).$, config)).toEqual(['a', 'b'])
+    expect(await listOffered(fake({ [V1]: listing('one'), [ROUTER]: busy }).$, config)).toEqual(['a', 'b'])
+  })
+
   test('without a server nothing is asked and nothing is ok', async () => {
     const f = fake({})
     expect(await check(f.$, { kind: 'none', url: BASE }, model('wanted', true))).toBe('down')

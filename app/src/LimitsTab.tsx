@@ -24,14 +24,14 @@ const INSTALL = ['/plugin marketplace add pcvelz/pecking-order', '/plugin instal
 const NAME_TAKEN = 'This name is used by the typed phrases. Pick another one.'
 
 export type ServerState = {
-  status: 'none' | 'asking' | 'connected' | 'down'
+  status: 'none' | 'asking' | 'connected' | 'busy' | 'down'
   listed: Offered[] | null
   /** The answer of the question that is running, or of the last one. */
-  answer: () => Promise<Offered[] | null>
+  answer: () => Promise<Offered[] | 'busy' | null>
   refresh: () => void
 }
 
-const STATUS = { asking: 'asking', connected: 'connected', down: 'not responding' }
+const STATUS = { asking: 'asking', connected: 'connected', busy: 'loading a model', down: 'not responding' }
 
 const FIELD = 'h-6 rounded-md border border-border bg-surface px-1.5'
 const LINK = 'rounded text-fg-2 hover:text-fg-1'
@@ -172,8 +172,9 @@ export function LimitsTab({
   const saveButton = React.useRef<HTMLButtonElement>(null)
   const profile = config.profiles[config.profile]
   const kind = config.server.kind
-  // Down: nothing is offered. Still asking: nothing is greyed yet.
-  const offered = server.status === 'asking' ? null : offeredKeys(config, server.listed, external.usable)
+  // Down: nothing is offered. Still asking: nothing is greyed yet. Loading a model: nothing is greyed.
+  const offered =
+    server.status === 'asking' ? null : offeredKeys(config, server.status === 'busy' ? 'busy' : server.listed, external.usable)
   const seen = gate !== null && now - gate.seenAt < SEEN_RECENTLY
   const addressOpen = showAddress || server.status === 'down'
   const externalModels = Object.entries(config.localModels)
@@ -219,7 +220,7 @@ export function LimitsTab({
     if (missing.length > 0) setDialog(missing)
   }
 
-  const setRule = (rule: 'onlyLowerModels' | 'blockForks', value: boolean) =>
+  const setRule = (rule: 'onlyLowerModels' | 'blockForks' | 'claudeWhenOffline', value: boolean) =>
     void apply((c) => withProfile(c, c.profile, { [rule]: value }))
 
   const setKind = (next: Server['kind']) =>
@@ -331,6 +332,7 @@ export function LimitsTab({
             config={config}
             offered={offered}
             externalReady={external.usable}
+            offline={server.status === 'down'}
             onEffort={(family, effort) => void apply((c) => pickEffort(c, family, effort))}
             onLocal={clickBox}
             onExternal={clickBox}
@@ -351,6 +353,9 @@ export function LimitsTab({
           </Rule>
           <Rule help={HELP.blockForks} checked={profile.blockForks} onChange={(v) => setRule('blockForks', v)}>
             Block forks
+          </Rule>
+          <Rule help={HELP.claudeWhenOffline} checked={profile.claudeWhenOffline === true} onChange={(v) => setRule('claudeWhenOffline', v)}>
+            Use Claude when local is offline
           </Rule>
         </Section>
 

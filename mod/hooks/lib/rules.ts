@@ -3,7 +3,9 @@ import type { Config, Effort, Family, MessageKey } from './types'
 import { EFFORTS, FAMILIES, anyProvider, callerRowFor, externalOn, mayRunHere, modelRoutable, type Here } from './config'
 
 export type SessionSwitch = { target: string; at: number; lift?: boolean } | null // target: a localModels key, or 'claude'
-export type Typed = { fork: boolean; families: Family[]; effort: Effort | null }
+// efforts: the level typed right behind a model's name, for that model only. Absent in a
+// record an older version left.
+export type Typed = { fork: boolean; families: Family[]; efforts?: Partial<Record<Family, Effort>> }
 export type Call = {
   via: 'agent' | 'spawn'
   isMain: boolean
@@ -160,6 +162,15 @@ export function pickRoute(
   return null
 }
 
+// Every row on Claude: what holds for a call that falls back while the local
+// server is down. With no session switch beside it, nothing routes any more.
+export function claudeOnly(config: Config): Config {
+  const profile = config.profiles[config.profile]
+  const rows = { ...profile.rows }
+  for (const family of FAMILIES) rows[family] = { ...rows[family], local: null, external: null }
+  return { ...config, profiles: { ...config.profiles, [config.profile]: { ...profile, rows } } }
+}
+
 // The model that picks up this family's subagents now, or null for Claude:
 // what the message of a stopped old run names as the way on.
 export function nextRoute(config: Config, family: Family, sw: SessionSwitch, here: Here | null): string | null {
@@ -230,8 +241,9 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   // Agents that do not come from the Agent tool are judged on model only.
   if (call.via === 'spawn') return allow('model')
 
-  // 7. A typed effort level, also above the row's maximum. "max" never counts.
-  const forced = typed.effort === 'max' || wrapper ? null : typed.effort
+  // 7. A model typed with a level ("opus medium"): that model, at exactly that level, also
+  //    above the row's maximum. The name alone keeps the row's maximum.
+  const forced = wrapper ? null : (typed.efforts?.[family] ?? null)
   if (call.effort === null) return allow('effortUnknown')
   if (forced !== null) {
     return call.effort === forced ? allow('typedEffort') : block('typedEffort', { max: forced, asked: call.effort })

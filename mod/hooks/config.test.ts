@@ -78,6 +78,9 @@ describe('parseConfig', () => {
     expect(bad(c => (c.profiles.normal.rows.haiku.effort = 'huge'))).toBeNull()
     expect(bad(c => (c.profiles.normal.rows.haiku.local = 3))).toBeNull()
     expect(bad(c => (c.profiles.normal.blockForks = 'yes'))).toBeNull()
+    expect(bad(c => (c.profiles.normal.claudeWhenOffline = 'yes'))).toBeNull()
+    // a file from before the setting has no key and stays valid
+    expect(bad(c => delete c.profiles.normal.claudeWhenOffline)).not.toBeNull()
     expect(bad(c => (c.allAgentsAt = 'now'))).toBeNull()
     expect(bad(c => (c.server.kind = 'other'))).toBeNull()
     expect(bad(c => (c.localModels.claude = c.localModels.qwen4))).toBeNull()

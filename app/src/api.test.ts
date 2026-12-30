@@ -11,6 +11,17 @@ describe('asking the server', () => {
     expect(backend.asked).toEqual(['http://127.0.0.1:9931/v1/models', 'http://127.0.0.1:9931/models'])
     expect(backend.waits).toEqual([3000, 1500])
   })
+
+  it('tells a server that loads a model from one that is down', async () => {
+    const backend = new FakeBackend()
+    backend.busy = true
+    expect(await askServer(backend, sample())).toBe('busy')
+    // a 503 for another reason is down
+    backend.getJson = async () => {
+      throw 'the server answered 503 Service Unavailable: overloaded'
+    }
+    expect(await askServer(backend, sample())).toBeNull()
+  })
 })
 
 describe('offeredKeys', () => {

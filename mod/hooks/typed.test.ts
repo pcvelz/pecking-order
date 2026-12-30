@@ -17,84 +17,90 @@ describe('effort words', () => {
     ['effort-high compound', 'a high-quality result from dispatch-caps:effort-high', null],
     ['underscore compound', 'use haiku_xhigh please', null],
     ['near-miss words', 'highlight the haiku follow-up', null],
-    ['high effort', 'please use high effort', 'high'],
-    ['effort: high', 'effort: high', 'high'],
-    ['effort=high', 'effort=high', 'high'],
-    ['thinking low', 'thinking low', 'low'],
-    ['reasoning medium', 'reasoning medium', 'medium'],
-    ['medium thinking', 'use medium thinking', 'medium'],
-    ['opus high', 'dispatch opus high', 'high'],
-    ['sonnet at medium', 'run sonnet at medium', 'medium'],
-    ['haiku on low', 'haiku on low', 'low'],
+    // an effort without a model allows nothing
+    ['high effort', 'please use high effort', null],
+    ['effort: high', 'effort: high', null],
+    ['thinking low', 'thinking low', null],
+    ['a request without a model', 'can you use high effort for this?', null],
+    ['bare whole prompt', ' High ', null],
+    ['xhigh anywhere', 'go for xhigh on this one', null],
+    ['max effort', 'max effort', null],
+    // a model with a level right behind it
+    ['opus high', 'dispatch opus high', 'opus high'],
+    ['opus: high', 'opus: high', 'opus high'],
+    ['opus effort high', 'opus effort high', 'opus high'],
+    ['sonnet at medium', 'run sonnet at medium', 'sonnet medium'],
+    ['haiku on low', 'haiku on low', 'haiku low'],
     ['a level before a family', 'a high opus agent', null],
-    ['think is a verb', 'I think high memory use is the cause', null],
     ['opus at high risk', 'opus at high risk', null],
     ['low priority cleanup', 'use sonnet for low priority cleanup', null],
-    ['xhigh in a question', 'why was xhigh blocked?', null],
-    ['xhigh after a question', 'why was it blocked? use xhigh', 'xhigh'],
-    ['effort at high', 'set effort at high', 'high'],
-    ['for this', 'sonnet at medium for this', 'medium'],
-    ['before agents', 'two opus high subagents', 'high'],
-    ['before please', 'opus high please', 'high'],
-    ['before a dash', 'opus high - go', 'high'],
-    ['before punctuation', 'opus high, then wait', 'high'],
-    ['before effort', 'opus high effort', 'high'],
-    ['before another word', 'opus low load', null],
-    ['noun then level before another word', 'I was thinking low latency matters here', null],
-    ['to is no follower', 'set haiku on medium to high load', null],
-    ['and is no follower', 'sonnet on high and dry', null],
-    ['and after one level', 'opus high and fast', null],
-    ['negated xhigh', "don't use xhigh here", null],
-    ['negated pattern', 'no high effort', null],
+    ['for this', 'sonnet at medium for this', 'sonnet medium'],
+    ['before agents', 'two opus high subagents', 'opus high'],
+    ['before please', 'opus high please', 'opus high'],
+    ['before a dash', 'opus high - go', 'opus high'],
+    ['before punctuation', 'opus high, then wait', 'opus high'],
+    ['before effort', 'opus high effort', 'opus high'],
+    ['before another word', 'opus medium should do this', 'opus medium'],
+    ['before and', 'opus high and fast', 'opus high'],
+    ['to is no follower of on', 'set haiku on medium to high load', null],
+    ['and is no follower of on', 'sonnet on high and dry', null],
     ['negated family', 'never run opus high', null],
-    ['negation in another clause', "don't stall, use high effort", 'high'],
-    ['the negated level does not count', "don't use low effort, use high effort", 'high'],
-    ['level then noun before another word', 'high effort on this', null],
-    ['a question without a mark', 'why was xhigh blocked', null],
-    ['fable xhigh', 'fable xhigh', 'xhigh'],
-    ['case', 'Dispatch Haiku HIGH', 'high'],
-    ['bare whole prompt', ' High ', 'high'],
-    ['whole prompt with a full stop', 'medium.', 'medium'],
-    ['xhigh anywhere', 'go for xhigh on this one', 'xhigh'],
-    ['two distinct levels', 'high effort or low effort', null],
+    ['negation in another clause', "don't stall, use opus high", 'opus high'],
+    ['the negated level does not count', "don't use opus low, use opus high", 'opus high'],
+    ['fable xhigh', 'fable xhigh', 'fable xhigh'],
+    ['case', 'Dispatch Haiku HIGH', 'haiku high'],
     ['a list of two levels', 'haiku high or low', null],
-    ['the same level twice', 'haiku high, and high effort', 'high'],
-    ['qualified plus prose', 'opus high, the high loads are heavy', 'high'],
-    ['max never forces', 'max effort', null],
-    ['max never forces a family either', 'dispatch haiku max', null],
-    ['level word at a line end', 'use haiku\nhigh', 'high'],
-    ['level word starting the text', 'high effort please', 'high'],
-    ['a question forces nothing', 'should we use high effort?', null],
-    ['a question with a family forces nothing', 'is opus high better', null],
-    ['a request question forces', 'can you use high effort for this?', 'high'],
-    ['a clause boundary before it still forces', 'when that is done, use high effort', 'high'],
+    ['a slash between two levels', 'haiku low/medium', null],
+    ['two levels in two places', 'opus high here. opus low there', null],
+    ['the same level twice', 'haiku high, and high effort', 'haiku high'],
+    ['qualified plus prose', 'opus high, the high loads are heavy', 'opus high'],
+    ['max is not unlocked', 'dispatch haiku max', null],
+    ['a level on the next line', 'use haiku\nhigh load again', null],
+    ['a question', 'is opus high better', null],
+    ['a question with a mark', 'should we use opus high?', null],
+    ['a request question', 'can you use opus high for this?', 'opus high'],
+    ['a request to dispatch', 'can we dispatch opus medium?', 'opus medium'],
+    ['a clause boundary before it', 'when that is done, use opus high', 'opus high'],
     ['empty text', '', null],
-    ['no word', 'dispatch haiku agent', null],
-    ['the sentence goes on after the level', 'please dispatch fable high to really work on this', 'high'],
-    ['and after a start verb', 'dispatch fable high and let it trim the PR', 'high'],
-    ['a fable high on this one', 'use a fable high on this one', 'high'],
-    ['fable high to trim it', 'fable high to trim it', 'high'],
-    ["a quote with 'fable high' in a sentence", "if the last prompt says 'fable high' that you can dispatch it", 'high'],
-    ['a negated carry-on forces nothing', "don't dispatch fable high to do this", null],
-    ['a questioned carry-on forces nothing', 'why was fable high to be blocked', null],
+    ['no level', 'dispatch haiku agent', null],
+    ['the sentence goes on after the level', 'please dispatch fable high to really work on this', 'fable high'],
+    ['and after a start verb', 'dispatch fable high and let it trim the PR', 'fable high'],
+    ['a fable high on this one', 'use a fable high on this one', 'fable high'],
+    ["a quote with 'fable high' in a sentence", "if the last prompt says 'fable high' that you can dispatch it", 'fable high'],
+    ['a negated carry-on', "don't dispatch fable high to do this", null],
+    ['a questioned carry-on', 'why was fable high to be blocked', null],
     ['to then a second level stays unclear', 'haiku medium to high', null],
-    ['a level list does not become a carry-on', 'dispatch fable high or low', null],
-    ['max stays no carrier', 'dispatch fable max to do it', null],
+    ['each model its own level', 'opus medium for the plan, haiku low for the rest', 'opus medium, haiku low'],
+    // "if not" is a condition, not a refusal
+    ['if not we have to', 'We use a trace, no? If not we HAVE to dispatch opus medium agent, it is always mandatory', 'opus medium'],
+    ['if not then', 'if not then run opus medium', 'opus medium'],
+    ['if not, with a comma', 'if not, opus medium', 'opus medium'],
+    ['a refusal behind if not', 'if not we should never use opus medium', null],
+    ['if not the model itself', 'if not opus medium', null],
   ]
 
+  const pairs = (text: string) =>
+    Object.entries(readTyped(text).efforts ?? {})
+      .map(([family, level]) => `${family} ${level}`)
+      .join(', ') || null
+
   for (const [name, text, expected] of table) {
-    test(name, () => expect(readTyped(text).effort).toBe(expected))
+    test(name, () => expect(pairs(text)).toBe(expected))
   }
+
+  test('the model of a pair is named too, also behind "if not"', () => {
+    expect(readTyped('If not we HAVE to dispatch opus medium agent').families).toEqual(['opus'])
+  })
 })
 
 describe('families and fork', () => {
   test('whole words, without case', () => {
-    expect(readTyped('use Fable and HAIKU. fable again')).toEqual({ fork: false, families: ['haiku', 'fable'], effort: null })
+    expect(readTyped('use Fable and HAIKU. fable again')).toEqual({ fork: false, families: ['haiku', 'fable'], efforts: {} })
   })
 
   test('letters, digits, _ and - bind', () => {
     for (const text of ['fable-helper', 'fable_helper', 'fables', 'fable2', 'myfable', 'éfable', 'pitchfork', 'fork-join']) {
-      expect(readTyped(text), text).toEqual({ fork: false, families: [], effort: null })
+      expect(readTyped(text), text).toEqual({ fork: false, families: [], efforts: {} })
     }
   })
 
@@ -115,7 +121,7 @@ describe('families and fork', () => {
   })
 
   test('a family without a level forces nothing', () => {
-    expect(readTyped('dispatch fable to do this')).toEqual({ fork: false, families: ['fable'], effort: null })
+    expect(readTyped('dispatch fable to do this')).toEqual({ fork: false, families: ['fable'], efforts: {} })
   })
 
   test('the refusal holds for its own clause only', () => {
@@ -134,7 +140,7 @@ describe('automatic', () => {
 
 describe('cleanTyped', () => {
   const clean = (text: string) => readTyped(cleanTyped(text))
-  const nothing = { fork: false, families: [], effort: null }
+  const nothing = { fork: false, families: [], efforts: {} }
 
   test('keeps what was typed', () => {
     expect(cleanTyped('use opus high')).toBe('use opus high')

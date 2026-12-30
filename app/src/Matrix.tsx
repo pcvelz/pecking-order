@@ -22,7 +22,8 @@ export const FIT = 5
 
 const SHORT: Record<Effort, string> = { none: 'none', low: 'low', medium: 'med', high: 'high', xhigh: 'xhi', max: 'max' }
 
-type BoxState = 'active' | 'remembered' | 'off' | 'blocked'
+// waiting: the row's model, ticked but not in use: its server is down and Claude stands in.
+type BoxState = 'active' | 'waiting' | 'remembered' | 'off' | 'blocked'
 type Half = 'claude' | 'local' | 'external'
 
 const MARK = {
@@ -78,12 +79,12 @@ function Box({
             active && half === 'local' && 'border-local-solid bg-local-solid text-on-solid',
             active && half === 'external' && 'border-external-solid bg-external-solid text-on-solid',
             state === 'blocked' && 'border-blocked-solid bg-blocked-solid text-on-blocked',
-            (state === 'remembered' || (active && missing)) && 'border-grey bg-grey text-on-grey',
+            (state === 'remembered' || state === 'waiting' || (active && missing)) && 'border-grey bg-grey text-on-grey',
           )}
         >
           {state !== 'off' && (
             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
-              {active ? MARK.check : state === 'blocked' ? MARK.cross : MARK.dash}
+              {active || state === 'waiting' ? MARK.check : state === 'blocked' ? MARK.cross : MARK.dash}
             </svg>
           )}
         </span>
@@ -132,17 +133,21 @@ function Title({
   name,
   model,
   missing,
+  offline = false,
   onRename,
 }: {
   name: string
   model: LocalModel | null // null: the model is gone from the list
   missing: boolean
+  /** the model's server does not respond */
+  offline?: boolean
   onRename: (title: string) => void
 }) {
   const [draft, setDraft] = React.useState<string | null>(null)
   const done = React.useRef(false)
   const title = model?.title ?? name
   const fullName = model?.id ?? name
+  const why = offline && model ? 'server not responding' : 'not offered now'
 
   const finish = (keep: boolean) => {
     if (done.current) return
@@ -155,7 +160,7 @@ function Title({
   return (
     <div data-model={name} className={cn(LOCAL_CELL, 'flex h-6 flex-col items-center justify-center px-0.5 text-[11px]')}>
       {draft === null ? (
-        <HoverTip content={model?.onlyIn ? onlyInTip(model) : missing ? `${fullName} (not offered now)` : fullName} side="top">
+        <HoverTip content={model?.onlyIn ? onlyInTip(model) : missing ? `${fullName} (${why})` : fullName} side="top">
           <button
             type="button"
             tabIndex={0}
@@ -192,7 +197,7 @@ function Title({
           className="w-full min-w-0 rounded border border-local-line bg-surface px-1 text-center font-semibold"
         />
       )}
-      {missing && <span className="sr-only">not offered now</span>}
+      {missing && <span className="sr-only">{why}</span>}
     </div>
   )
 }
@@ -201,6 +206,7 @@ export function Matrix({
   config,
   offered,
   externalReady,
+  offline = false,
   onEffort,
   onLocal,
   onExternal,
@@ -213,6 +219,8 @@ export function Matrix({
   offered: string[] | null
   /** whether the external provider can be used: address allowed and key there */
   externalReady: boolean
+  /** the local server does not respond */
+  offline?: boolean
   onEffort: (family: Family, effort: Effort) => void
   onLocal: (family: Family, model: string) => void
   onExternal: (family: Family, model: string) => void
@@ -254,13 +262,22 @@ export function Matrix({
   const gap = local && 'ml-1.5'
   // One row per non-Claude caller, local ones first, below the separator.
   const callers = [...(local ? localModels : []), ...(external ? externalModels : [])]
+  // A column of one is too narrow for both words; several have room.
+  const down = (
+    <>
+      <span className={cn(localModels.length === 1 && 'sr-only')}>Local{localModels.length !== 1 && ' · '}</span>
+      <span className="text-warn">offline</span>
+    </>
+  )
   const halfHeader = (name: 'Local' | 'External') => (
     <div
       style={name === 'Local' ? localHalf : externalHalf}
       className={cn('flex justify-center rounded-t-lg pt-1 font-semibold', name === 'Local' ? 'bg-local' : cn('bg-external', gap))}
     >
       {/* stays in view when the models run past the panel */}
-      <span className="sticky left-[234px] right-2 px-2">{name}</span>
+      <span className={cn('sticky left-[234px] right-2 whitespace-nowrap', name === 'Local' && offline ? 'px-0.5' : 'px-2')}>
+        {name === 'Local' && offline ? down : name}
+      </span>
     </div>
   )
 
@@ -290,7 +307,7 @@ export function Matrix({
           {local && (
             <div style={localHalf} className="flex bg-local">
               {localModels.map((key) => (
-                <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} onRename={(title) => onRename(key, title)} />
+                <Title key={key} name={key} model={modelOf(key)} missing={isMissing(key)} offline={offline} onRename={(title) => onRename(key, title)} />
               ))}
               {localModels.length === 0 && (
                 <div className="flex h-6 min-w-[100px] flex-1 items-center justify-center text-[11px] text-fg-2">No models yet</div>
@@ -314,7 +331,18 @@ export function Matrix({
           const extKey = row.external ?? null
           const extApplies = external && extKey !== null && modelOf(extKey)?.external === true
           const localApplies = !extApplies && row.local !== null
-          const routed = extApplies || (local && localApplies)
+          const standInOn = config.profiles[config.profile].claudeWhenOffline === true
+          // The server is down and the gate lets Claude stand in for this row's local model.
+          const standIn =
+            offline &&
+            standInOn &&
+            local &&
+            !extApplies &&
+            row.local !== null &&
+            modelOf(row.local) !== null &&
+            !isExternal(row.local) &&
+            !(row.blocked ?? []).includes(row.local)
+          const routed = extApplies || (local && localApplies && !standIn)
           const last = index === ROWS.length - 1
           return (
             <div key={family} role="radiogroup" aria-label={FAMILY_LABEL[family]} onKeyDown={moveFocus} className="flex h-[27px]">
@@ -343,9 +371,22 @@ export function Matrix({
                       : row.local === key
                         ? extApplies
                           ? 'remembered'
-                          : 'active'
+                          : standIn
+                            ? 'waiting'
+                            : 'active'
                         : 'off'
                     const title = modelOf(key)?.title ?? key
+                    const help = blockedNow
+                      ? HELP.localBoxBlocked
+                      : offline && modelOf(key) !== null
+                        ? standInOn
+                          ? HELP.localOfflineClaude
+                          : HELP.localOffline
+                        : missing
+                          ? HELP.localMissing
+                          : state === 'active'
+                            ? HELP.localBoxOn
+                            : HELP.localBox
                     return (
                       <div key={key} className={LOCAL_CELL}>
                         <Box
@@ -353,7 +394,7 @@ export function Matrix({
                           state={state}
                           missing={missing}
                           label={blockedNow ? `${title} blocked` : title}
-                          help={blockedNow ? HELP.localBoxBlocked : missing ? HELP.localMissing : state === 'active' ? HELP.localBoxOn : HELP.localBox}
+                          help={help}
                           onPick={() => onLocal(family, key)}
                         />
                       </div>

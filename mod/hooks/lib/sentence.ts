@@ -16,8 +16,11 @@ const QUESTION_WORD = new RegExp(
   `^${FILLERS}(?:why|how|what|when|which|is|are|do|does|did|can|could|should|would)(?![\\p{L}\\p{N}'’])`,
   'iu',
 )
-// The one question that is an instruction: "can you run ...".
-const REQUEST = new RegExp(`^${FILLERS}(?:can|could)\\s+you\\s+${FILLERS}${VERB}`, 'iu')
+// The one question that is an instruction: "can you run ...", "can we dispatch ...".
+const REQUEST = new RegExp(
+  `^${FILLERS}(?:can|could)\\s+(?:you|we)\\s+${FILLERS}(?:${VERB}|(?:dispatch|start|spawn|launch|send)\\s+)`,
+  'iu',
+)
 
 // What an instruction may hold before "agents on": fillers, a verb, "all" with a
 // determiner ("all the agents on ..." needs no verb), and which agents.
@@ -38,7 +41,14 @@ function clauseBefore(text: string, at: number): string {
   return before.slice(start)
 }
 
-export const negated = (text: string, at: number): boolean => NEGATION.test(clauseBefore(text, at))
+// "If not we have to use opus": says what should happen otherwise, and refuses nothing.
+const IF_NOT = new RegExp(
+  '(?<![\\p{L}\\p{N}_-])if\\s+(?:not|no)\\s+(?=(?:then|we|i|you|it|they|please|just|use|run|start|send|dispatch|spawn|launch)' +
+    `${END})`,
+  'giu',
+)
+
+export const negated = (text: string, at: number): boolean => NEGATION.test(clauseBefore(text, at).replace(IF_NOT, ''))
 
 // A sentence that ends in "?", or a sentence or clause that starts like a question.
 // A question word asks only when no clause boundary (`, ; :`) stands between it

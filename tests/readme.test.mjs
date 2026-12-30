@@ -70,6 +70,7 @@ const SECOND_LINES = {
   externalNotReady: 'Only the user can fix this, in the menu under Providers, External. Do not use another model instead.',
   sessionSwitch: RUN,
   serverDown: 'Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead.',
+  serverBusy: 'Try again shortly. Do not use another model instead.',
   modelMissing: 'Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead.',
   notLower: 'Use a cheaper model, or do the work yourself.',
   effortNone: 'Use another model. Only the user can allow it, by typing "{family}".',

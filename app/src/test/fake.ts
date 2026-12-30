@@ -68,12 +68,17 @@ export class FakeBackend implements Backend {
     this.writes++
   }
 
+  /** the server is loading a model */
+  busy = false
+
   /** how long each question may take */
   waits: number[] = []
 
   async getJson(url: string, timeoutMs: number) {
     this.asked.push(url)
     this.waits.push(timeoutMs)
+    // as the shell words a 503
+    if (this.busy) throw 'the server answered 503 Service Unavailable: {"error":"Loading model"}'
     if (this.serves === null) throw new Error('refused')
     return { data: this.serves.map((id) => ({ id })) }
   }

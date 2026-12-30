@@ -9,11 +9,15 @@ import type { Config, LocalModel, Server } from './types'
 const FIRST_MS = 3000
 const SECOND_MS = 1500
 
+// A 503 with one of these texts is a server that swaps or loads a model: it is not down.
+export const isBusy = (status: number, text: string): boolean => status === 503 && /a swap is running|loading model/i.test(text)
+
 // Null when the server is down: refused, too slow, not 200 or not a model list.
-async function fetchList($: any, server: Server, path: string, timeoutMs: number): Promise<Offered[] | null> {
+async function fetchList($: any, server: Server, path: string, timeoutMs: number): Promise<Offered[] | 'busy' | null> {
   if (server.kind === 'none') return null
   try {
     const answer = await $.http.fetch(`${server.url.replace(/\/+$/, '')}${path}`, { timeoutMs })
+    if (isBusy(answer.status, answer.text)) return 'busy'
     if (answer.status !== 200) return null
     const body = JSON.parse(answer.text)
     return Array.isArray(body?.data) ? mergeListing(server.kind, body) : null
@@ -22,7 +26,7 @@ async function fetchList($: any, server: Server, path: string, timeoutMs: number
   }
 }
 
-type Found = { state: 'ok' | 'down' | 'missing'; context: number | null }
+type Found = { state: 'ok' | 'down' | 'missing' | 'busy'; context: number | null }
 
 // As `check`, plus the context size the server reports for the model right now.
 export async function look($: any, server: Server, model: LocalModel): Promise<Found> {
@@ -30,13 +34,17 @@ export async function look($: any, server: Server, model: LocalModel): Promise<F
     const one = list.find((offered) => isOffered(model, [offered]))
     return one ? { state: 'ok', context: one.context } : null
   }
+  // A busy server cannot say what it has: a model it loads on demand gets its command anyway.
+  const busy: Found = { state: model.loadsOnDemand ? 'ok' : 'busy', context: null }
   const offered = await fetchList($, server, '/v1/models', FIRST_MS)
+  if (offered === 'busy') return busy
   if (!offered) return { state: 'down', context: null }
   const here = found(offered)
   if (here) return here
   // llama.cpp as a router also lists the models it has not loaded here.
   if (server.kind === 'llamacpp') {
     const routed = await fetchList($, server, '/models', SECOND_MS)
+    if (routed === 'busy') return busy
     if (!routed) return { state: 'down', context: null }
     const there = found(routed)
     if (there) return there
@@ -44,7 +52,7 @@ export async function look($: any, server: Server, model: LocalModel): Promise<F
   return { state: model.loadsOnDemand ? 'ok' : 'missing', context: null }
 }
 
-export async function check($: any, server: Server, model: LocalModel): Promise<'ok' | 'down' | 'missing'> {
+export async function check($: any, server: Server, model: LocalModel): Promise<Found['state']> {
   return (await look($, server, model)).state
 }
 
@@ -68,22 +76,21 @@ export async function externalReady($: any, config: Config): Promise<boolean> {
 
 // Returns the keys of config.localModels that can be asked for now, or null when
 // the local server had to be asked and cannot be reached and nothing else is
-// ready either.
+// ready either. A busy server hides nothing: all its models count, a run says to wait.
 export async function listOffered($: any, config: Config): Promise<string[] | null> {
   const extReady = await externalReady($, config)
-  let listed: Offered[] | null = null
+  let listed: Offered[] | 'busy' | null = null
   if (config.server.kind !== 'none') {
     listed = await fetchList($, config.server, '/v1/models', FIRST_MS)
-    if (listed && config.server.kind === 'llamacpp') {
-      const routed = await fetchList($, config.server, '/models', SECOND_MS)
-      if (routed) listed.push(...routed)
-      else listed = null
+    if (Array.isArray(listed) && config.server.kind === 'llamacpp') {
+      const routed: Offered[] | 'busy' | null = await fetchList($, config.server, '/models', SECOND_MS)
+      listed = Array.isArray(routed) ? [...listed, ...routed] : routed
     }
     if (listed === null && !extReady) return null
   }
   return Object.entries(config.localModels)
     .filter(([, model]) =>
-      model.external === true ? extReady : listed !== null && (model.loadsOnDemand || isOffered(model, listed)),
+      model.external === true ? extReady : listed === 'busy' || (listed !== null && (model.loadsOnDemand || isOffered(model, listed))),
     )
     .map(([key]) => key)
 }

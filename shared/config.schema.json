@@ -81,6 +81,7 @@
       "properties": {
         "onlyLowerModels": { "type": "boolean" },
         "blockForks": { "type": "boolean" },
+        "claudeWhenOffline": { "type": "boolean", "description": "Claude stands in for a row's local model while the local server is down; absent means false." },
         "rows": {
           "type": "object",
           "additionalProperties": false,

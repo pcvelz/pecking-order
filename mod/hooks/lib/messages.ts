@@ -30,6 +30,7 @@ export const NOTICES = {
   unchecked: 'Allowed: this subagent was not checked at its start.',
   effortUnknown: 'Allowed: the effort is not known.',
   proactiveFork: 'Allowed: a fork, because its name starts with proactive-.',
+  offlineClaude: '{model} is offline. Ran on Claude.',
 }
 
 const fill = (line: string, vars: Record<string, string>) =>
@@ -89,6 +90,8 @@ export function localDeny(route: { via: 'switch' | 'row'; model: string }, resul
       })
     case 'down':
       return render('serverDown', vars)
+    case 'busy':
+      return render('serverBusy', vars)
     case 'missing':
       return render('modelMissing', vars)
     default:

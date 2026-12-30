@@ -13,10 +13,12 @@ function Harness({
   start,
   offered,
   externalReady = true,
+  offline,
 }: {
   start: Config
   offered: string[] | null
   externalReady?: boolean
+  offline?: boolean
 }) {
   const [config, setConfig] = useState(start)
   return (
@@ -24,6 +26,7 @@ function Harness({
       config={config}
       offered={offered}
       externalReady={externalReady}
+      offline={offline}
       onEffort={(family, effort) => setConfig((c) => pickEffort(c, family, effort))}
       onLocal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
       onExternal={(family, key) => setConfig((c) => setBox(c, family, key, nextBox(c, family, key)))}
@@ -119,6 +122,56 @@ describe('Matrix', () => {
     expect(screen.getByText('not offered now')).toBeTruthy()
     await user.hover(box('Haiku', 'Qwen3.8'))
     expect(await tip()).toBe(HELP.localMissing)
+  })
+
+  // the server is down: nothing is offered
+  const offline = (setting: boolean, change: (c: Config) => void = () => {}) => {
+    const config = pickLocal(sample(), 'haiku', 'qwen4')
+    config.profiles.normal.claudeWhenOffline = setting
+    change(config)
+    render(<Harness start={config} offered={[]} offline />)
+    return userEvent.setup()
+  }
+
+  it('offline with the setting off: the header says so and the row looks as before', async () => {
+    const user = offline(false)
+    expect(screen.getByText('offline').className).toContain('text-warn')
+    expect(screen.getByText('offline').parentElement!.textContent).toBe('Local · offline')
+    expect(checked('Haiku')).toEqual(['Qwen4'])
+    expect(box('Haiku', 'medium').dataset.state).toBe('remembered')
+    expect(screen.getAllByText('server not responding')).toHaveLength(2)
+    expect(screen.queryByText('not offered now')).toBeNull()
+    await user.hover(box('Haiku', 'Qwen4'))
+    expect(await tip()).toBe(HELP.localOffline)
+  })
+
+  it('offline with the setting on: the Claude box is active, the local one grey with its check', async () => {
+    const user = offline(true)
+    expect(checked('Haiku')).toEqual(['medium'])
+    const local = box('Haiku', 'Qwen4')
+    expect(local.dataset.state).toBe('waiting')
+    expect(local.querySelector('span')!.className).toContain('bg-grey')
+    expect(local.querySelector('path')!.getAttribute('d')).toBe('M20 6 9 17l-5-5')
+    await user.hover(local)
+    expect(await tip()).toBe(HELP.localOfflineClaude)
+  })
+
+  it('offline leaves a row alone whose external model applies', () => {
+    offline(true, (c) => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.far = { ...model('Far', 'vendor/far'), external: true }
+      c.profiles.normal.rows.haiku.external = 'far'
+    })
+    expect(checked('Haiku')).toEqual(['Far'])
+    expect(box('Haiku', 'medium').dataset.state).toBe('remembered')
+    expect(box('Haiku', 'Qwen4').dataset.state).toBe('remembered')
+  })
+
+  it('one local column says only offline, and keeps Local for a screen reader', () => {
+    offline(false, (c) => {
+      c.localModels = { qwen4: QWEN4 }
+    })
+    expect(screen.getByText('Local').className).toContain('sr-only')
   })
 
   it('each kind of box has its help, also on keyboard focus', async () => {

@@ -5,6 +5,7 @@
     "normal": {
       "onlyLowerModels": true,
       "blockForks": true,
+      "claudeWhenOffline": false,
       "rows": {
         "fable": { "effort": "none", "local": null, "lastLocal": null },
         "opus": { "effort": "low", "local": null, "lastLocal": null },
@@ -15,6 +16,7 @@
     "save": {
       "onlyLowerModels": true,
       "blockForks": true,
+      "claudeWhenOffline": false,
       "rows": {
         "fable": { "effort": "none", "local": null, "lastLocal": null },
         "opus": { "effort": "low", "local": null, "lastLocal": null },

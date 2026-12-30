@@ -8,7 +8,8 @@ export type ProfileName = 'normal' | 'save'
 
 export type Row = { effort: Effort; local: string | null; lastLocal: string | null; external?: string | null; blocked?: string[] }
 
-export type Profile = { onlyLowerModels: boolean; blockForks: boolean; rows: Record<Family, Row> }
+// claudeWhenOffline: a row's local model whose server is down leaves the call to the Claude rules; absent means false.
+export type Profile = { onlyLowerModels: boolean; blockForks: boolean; claudeWhenOffline?: boolean; rows: Record<Family, Row> }
 
 // One non-Claude caller (key in localModels): which Claude families it may call and
 // which localModels keys it may route to. models absent: every model of its own kind.
@@ -49,6 +50,7 @@ export type MessageKey =
   | 'externalNotReady'
   | 'sessionSwitch'
   | 'serverDown'
+  | 'serverBusy'
   | 'modelMissing'
   | 'notLower'
   | 'effortNone'
@@ -68,6 +70,7 @@ export type HelpKey =
   | 'save'
   | 'onlyLowerModels'
   | 'blockForks'
+  | 'claudeWhenOffline'
   | 'provider'
   | 'serverUrl'
   | 'claudeBox'
@@ -77,6 +80,8 @@ export type HelpKey =
   | 'localBoxOn'
   | 'localBoxBlocked'
   | 'localMissing'
+  | 'localOffline'
+  | 'localOfflineClaude'
   | 'externalProvider'
   | 'externalAddress'
   | 'externalKey'
@@ -105,6 +110,8 @@ export type LocalResult =
   // resume is '' when the model has a runCommand: the gate then leaves out the follow-up line.
   | { kind: 'command'; command: string; resume: string; tool: 'Bash' | 'PowerShell' }
   | { kind: 'down' }
+  // The server is swapping or loading a model.
+  | { kind: 'busy' }
   | { kind: 'missing' }
   // The external provider cannot be used: which of the address and the key file is wrong.
   | { kind: 'notReady'; address: boolean; key: boolean }

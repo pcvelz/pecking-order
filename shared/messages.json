@@ -28,6 +28,10 @@
     "Blocked: {family} is routed to {model}, but the {server} server at {url} is not responding.",
     "Start the server, or pick another box for {family} in Pecking Order. Do not use another model instead."
   ],
+  "serverBusy": [
+    "Blocked: {family} is routed to {model}. {server} is loading a model.",
+    "Try again shortly. Do not use another model instead."
+  ],
   "modelMissing": [
     "Blocked: {family} is routed to {model}. {server} is running but does not offer that model.",
     "Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead."

@@ -40,7 +40,7 @@ The gate checks every subagent before it starts. One that breaks a limit is bloc
 | **Profiles** | Normal for every day, Save for when your usage runs low. See [Profiles](#profiles). |
 | **Local models** | Sends the subagents of a model you pick to a model on your own machine. See [Local models](#local-models). |
 | **External provider** | Sends them to a provider you choose instead, for example OpenRouter. See [External provider](#external-provider). |
-| **No fallback to Claude** | If your local or external model is unavailable, the subagent is blocked. |
+| **No fallback to Claude** | If your local or external model is unavailable, the subagent is blocked. One opt-in exception: [an offline local server](#when-the-local-server-is-offline). |
 | **Phrases** | Switches local and external models on and off from the prompt. See [Phrases](#phrases). |
 | **Activity** | The menu lists recent blocks and local runs, with the reason. |
 
@@ -109,15 +109,18 @@ Hover over a control in the panel to see its text.
 | Save | Saves usage: Sonnet and Haiku subagents run on a model that is not Claude. If none was picked yet, or it is gone, you are asked to pick one first. |
 | Cheaper models only | A subagent must use a cheaper model than its caller (cheapest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message. |
 | Block forks | Blocks forks, which are subagents that copy the whole conversation. Typing "fork" in your message allows one. |
+| Use Claude when local is offline | While the local server does not respond, subagents of a row with a local model run on Claude, within the Claude limits. |
 | Local AI provider | The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes. |
-| Server address | The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude. |
-| Claude box | The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed that effort level yourself. |
+| Server address | The address of your local model server. If it does not respond, subagents sent to it are blocked, unless "Use Claude when local is offline" is on. |
+| Claude box | The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed the model with that effort, like "opus medium". |
 | Greyed-out Claude box | Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude. |
 | None box | No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most. |
 | Local box | Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only. |
 | Local box, on | Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes. |
 | Local box, blocked | Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it. |
 | Model not offered | The server does not offer this model now. Subagents sent to it are blocked, never passed to Claude. llama.cpp also needs --jinja. |
+| Local box, server offline | The local server is not responding. Subagents sent to this model are blocked. |
+| Local box, offline, Claude stands in | The local server is not responding. A row on this model runs on Claude, within the Claude limits. A session switch is still blocked. |
 | External provider | A provider you choose that speaks the Anthropic Messages API, for example OpenRouter. Your prompts and code go there. The dot shows whether it is ready. |
 | External address | The address of the external provider, without /v1 at the end. It must be https, or http on this machine. Emptying it switches External off and forgets the key. |
 | External key | The key the provider gave you. It is kept in a file of its own, never in the settings; the menu never shows it. |
@@ -138,10 +141,10 @@ Hover over a control in the panel to see its text.
 What you type changes the limits for that one prompt:
 
 - **A model's name**, for example "fable" or "opus", lets that model through the cheaper-model rule. A model set to none is then allowed up to low effort, and one set to a local or external model runs on Claude for that message, within the effort of its greyed-out box.
-- **An effort**, such as "opus high" or "effort: high", fixes the level: the subagent must run at exactly that level, so a lower or a higher call is blocked. The level may be above the row's limit. "max" never counts, and naming more than one level fixes nothing.
+- **A model's name with an effort right behind it**, such as "opus medium", allows that model at exactly that effort, also above the row's limit. A lower or a higher call on that model is blocked; other models keep their own limits. An effort without a model ("high effort") changes nothing, "max" never counts, and with two efforts for one model only the name counts.
 - **"fork" or "forked"** allows a fork.
 
-"don't", "not", "never" or "without" earlier in the same part of the sentence cancels it: "don't use opus" allows nothing.
+"don't", "not", "never" or "without" earlier in the same part of the sentence cancels it: "don't use opus" allows nothing. "If not, ..." and "if not we ..." cancel nothing.
 
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
 
@@ -185,7 +188,7 @@ If your server holds one model at a time, use the same local model on every row.
    llama-server -m /path/to/model.gguf --alias qwen --jinja
    ```
 
-2. Open the menu, click **Local** under Providers and pick the server. It says "connected" when the server answers.
+2. Open the menu, click **Local** under Providers and pick the server. It says "connected" when the server answers, and "loading a model" while it is busy with that.
 3. Does it say "not responding"? Then check the server address that shows below it. Click "connected" to see the address at any other time.
 4. On the Haiku row, tick a box under Local.
 5. In a session that runs on a higher model than Haiku, ask: "Use a subagent on your smallest model to list the files in this folder." Do not type "Haiku" here: naming a model runs it on Claude for that message.
@@ -204,6 +207,7 @@ Save this as `~/.claude/pecking-order/config.json`. It is the default settings w
     "normal": {
       "onlyLowerModels": true,
       "blockForks": true,
+      "claudeWhenOffline": false,
       "rows": {
         "fable": { "effort": "none", "local": null, "lastLocal": null },
         "opus": { "effort": "low", "local": null, "lastLocal": null },
@@ -214,6 +218,7 @@ Save this as `~/.claude/pecking-order/config.json`. It is the default settings w
     "save": {
       "onlyLowerModels": true,
       "blockForks": true,
+      "claudeWhenOffline": false,
       "rows": {
         "fable": { "effort": "none", "local": null, "lastLocal": null },
         "opus": { "effort": "low", "local": null, "lastLocal": null },
@@ -240,6 +245,12 @@ Save this as `~/.claude/pecking-order/config.json`. It is the default settings w
 ```
 
 `id` is the name the server knows the model by: for llama.cpp the `--alias`, for Splash the `--model` value. For Splash, also set `kind` to `splash` and `url` to its address. Then ask for a subagent as in step 5.
+
+### When the local server is offline
+
+By default a subagent sent to a local model is blocked while the server does not respond. Turn on **Use Claude when local is offline** (per profile) and such a subagent runs on Claude instead, if the Claude limits of its row allow it: cheaper models only, "none" and the highest effort all hold. The menu shows "offline", and the Claude box of the row lights up. The next subagent asks the server again.
+
+It does not apply to a session switch ("agents on qwen4"), to an external model, or to a server that is up but does not offer the model. A server that is loading a model is not offline: the subagent is told to try again shortly, unless the server loads that model on demand.
 
 ### What a local run may do
 
@@ -338,6 +349,7 @@ A routed task is not a refusal: its first line says where the subagent runs, and
 | `All subagents of this session run on Qwen4. This task is ready to start there.` | Nothing. To undo it, type "agents on claude". |
 | `Blocked: Haiku is routed to Model X, but the external provider is not ready: the key file is missing or empty.` | Only you can fix it, in the menu under Providers, External. |
 | `Blocked: Haiku is routed to Qwen4, but the Splash server at <url> is not responding.` | Start the server, or pick another box for that model. |
+| `Blocked: Haiku is routed to Qwen4. Splash is loading a model.` | Claude tries again shortly. |
 | `Blocked: Haiku is routed to Qwen4. Splash is running but does not offer that model.` | Load the model, or pick another box for that model. |
 | `Blocked: a Sonnet session may only start a cheaper model, not Sonnet.` | Claude uses a cheaper model, or does the work itself. |
 | `Blocked: Fable subagents are off.` | Claude uses another model. Type "fable" to allow it. |

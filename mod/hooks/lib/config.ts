@@ -33,7 +33,7 @@ const profile = shape({
   onlyLowerModels: isBoolean,
   blockForks: isBoolean,
   rows: shape({ haiku: row, sonnet: row, opus: row, fable: row }),
-})
+}, { claudeWhenOffline: isBoolean })
 const localModel = shape({
   id: isString,
   title: isString,

@@ -9,6 +9,7 @@ The settings live in `~/.claude/pecking-order/config.json` (under `CLAUDE_CONFIG
 - `profile`: the profile in use, `normal` or `save`.
 - `profiles.<name>.onlyLowerModels`: a subagent must use a cheaper model than its caller (cheapest first: haiku, sonnet, opus, fable).
 - `profiles.<name>.blockForks`: forks are blocked.
+- `profiles.<name>.claudeWhenOffline`: while the local server does not respond, a subagent that a row sends to a local model is judged by the Claude limits instead, and runs on Claude if they allow it. A session switch and an external model stay blocked. A server that is loading a model is not offline. Optional, absent means false.
 - `profiles.<name>.rows.<family>`: one row each for `haiku`, `sonnet`, `opus` and `fable`.
 - `rows.<family>.effort`: highest effort allowed: `none`, `low`, `medium`, `high`, `xhigh` or `max`. Kept while `local` or `external` is set.
 - `rows.<family>.local`: key in `localModels` this family runs on, or null for Claude.

@@ -3,7 +3,7 @@ import { FAMILIES } from './config'
 import { NOTICES } from './messages'
 import type { Typed } from './rules'
 import { asked, negated } from './sentence'
-import type { Effort } from './types'
+import type { Effort, Family } from './types'
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -42,59 +42,36 @@ const BEFORE = '(?<![\\p{L}\\p{N}_-])'
 const AFTER = '(?![\\p{L}\\p{N}_-])'
 const word = (pattern: string) => new RegExp(`${BEFORE}(?:${pattern})${AFTER}`, 'iu')
 
-const LEVELS = ['low', 'medium', 'high', 'xhigh'] as const // max never forces
-const LEVEL = `(?:${LEVELS.join('|')})`
-const LIST = `${LEVEL}(?:\\s*(?:,|/|or|and)\\s*${LEVEL})*`
-const NOUN = '(?:effort|thinking|reasoning)'
+const LEVEL = '(?:low|medium|high|xhigh)' // max is never unlocked
 const FAMILY = `(?:${FAMILIES.join('|')})`
-const SEP = '[\\s:=]+'
-// What may follow: the end, punctuation, or a word that keeps the effort sense.
+const NOUN = '(?:effort|thinking|reasoning)'
+// With "at" or "on" in between ("opus at high risk") the level must end there, or be
+// followed by a word that keeps its effort sense.
 const FOLLOWS =
   '(?=[ \\t]*(?:$|\\n)|[ \\t]*[^\\p{L}\\p{N}\\s_-]|\\s+-\\s' +
   `|\\s+(?:effort|thinking|reasoning|subagents?|agents?|please|for)${AFTER})`
-
-// A level counts in its effort sense only.
-const SENSES = [
-  `${NOUN}${SEP}(?:at${SEP})?${LIST}`,
-  `${LIST}${SEP}${NOUN}`,
-  `${FAMILY}\\s+(?:(?:at|on)\\s+)?${LIST}`,
-]
-const pattern = (source: string) => new RegExp(`${BEFORE}(?:${source})`, 'giu')
-const NAMED = SENSES.map(sense => pattern(`${sense}${AFTER}`)) // wherever it stands
-// A typed pair the sentence carries on with: "fable high to trim it". After "to" or "and"
-// no second level may follow, so "haiku medium to high" stays unclear; "and" only counts
-// behind a start verb, so "opus high and fast" stays free.
-const CARRY = 'on|in|with|as|so|because|while|when|if|that|this|now|again|once|here|then|only|just|instead|by|from'
-const NOSECOND = `(?!\\s+${LEVEL}${AFTER})`
-const STARTVERB = `(?:dispatch|use|run|start|spawn|launch|send)(?:\\s+(?:please|a|an|one|the|another|my|our))*\\s+`
-const CARRYON = pattern(
-  `${FAMILY}\\s+${LIST}\\s+(?:${CARRY}|to${NOSECOND})${AFTER}|${STARTVERB}${FAMILY}\\s+${LIST}\\s+and${NOSECOND}${AFTER}`,
+// A level right behind a model's name counts whatever follows: "opus medium", "opus: medium".
+const PAIR = new RegExp(
+  `${BEFORE}(${FAMILY})(?:[ \\t:=]+(?:${NOUN}[ \\t:=]+)?(${LEVEL})${AFTER}|\\s+(?:at|on)\\s+(${LEVEL})${AFTER}${FOLLOWS})`,
+  'giu',
 )
-const FORCING = [...SENSES.map(sense => pattern(`${sense}${AFTER}${FOLLOWS}`)), CARRYON]
-const WHOLE_PROMPT = new RegExp(`^\\s*(${LEVEL})\\s*[.!]*\\s*$`, 'i')
+// A second level right behind the first: "haiku medium to high", "opus low/medium".
+const SECOND = new RegExp(`^\\s*,?\\s*(?:/|(?:or|and|to)\\s)\\s*(${LEVEL})${AFTER}`, 'iu')
 
-const levelsIn = (found: string[]) => {
-  const words = found.join(' ').toLowerCase().split(/[^a-z]+/)
-  return LEVELS.filter(level => words.includes(level))
-}
-
-// Matches that are not negated or questioned in their clause.
-const meant = (text: string, patterns: RegExp[]) =>
-  patterns.flatMap(p =>
-    [...text.matchAll(p)]
-      .filter(match => !negated(text, match.index) && !asked(text, match.index))
-      .map(match => match[0]),
-  )
-
-function typedEffort(text: string): Effort | null {
-  // "xhigh" is no English word, so it counts on its own, except in a question.
-  const xhigh = [...text.matchAll(pattern(`xhigh${AFTER}`))].some(
-    match => !negated(text, match.index) && !asked(text, match.index),
-  )
-  const forced = levelsIn([...meant(text, FORCING), WHOLE_PROMPT.exec(text)?.[1] ?? '', xhigh ? 'xhigh' : ''])
-  // A second level named anywhere makes it unclear which one is meant.
-  const unclear = levelsIn(meant(text, NAMED)).some(level => !forced.includes(level))
-  return forced.length === 1 && !unclear ? forced[0]! : null
+// The effort typed right behind a model's name, per model. An effort without a model
+// allows nothing. With two levels for one model it is unclear which is meant: then only
+// the name counts.
+function typedEfforts(text: string): Partial<Record<Family, Effort>> {
+  const found = new Map<Family, Effort | null>()
+  for (const match of text.matchAll(PAIR)) {
+    if (negated(text, match.index) || asked(text, match.index)) continue
+    const family = match[1]!.toLowerCase() as Family
+    const level = (match[2] ?? match[3])!.toLowerCase() as Effort
+    const second = SECOND.exec(text.slice(match.index + match[0].length))?.[1]?.toLowerCase() ?? level
+    const unclear = second !== level || (found.has(family) && found.get(family) !== level)
+    found.set(family, unclear ? null : level)
+  }
+  return Object.fromEntries([...found].filter(([, level]) => level !== null))
 }
 
 // A word that allows something, unless it is refused: "don't fork that". A question counts,
@@ -106,6 +83,6 @@ export function readTyped(text: string): Typed {
   return {
     fork: allowed(text, 'fork|forked'),
     families: FAMILIES.filter(family => allowed(text, family)),
-    effort: typedEffort(text),
+    efforts: typedEfforts(text),
   }
 }

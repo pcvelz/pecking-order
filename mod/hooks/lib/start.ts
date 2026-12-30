@@ -6,10 +6,11 @@ import { note } from './activity'
 import type { Here } from './config'
 import { loadConfig } from './files'
 import { notice, render } from './messages'
-import { decide, effortOf, familyOf, type Call, type SessionSwitch, type Typed } from './rules'
+import { claudeOnly, decide, effortOf, familyOf, type Call, type SessionSwitch, type Typed } from './rules'
 
-// What the first judgement knew; null when there is nothing to check.
-export type Check = { call: Call; typed: Typed; sw: SessionSwitch; rule: string; here: Here | null } | null
+// What the first judgement knew; null when there is nothing to check. offline: the local
+// server was down and the call fell back to Claude, so the Claude rules judge it again.
+export type Check = { call: Call; typed: Typed; sw: SessionSwitch; rule: string; here: Here | null; offline?: boolean } | null
 
 // Spawns that have not recorded their check yet: a first request can come before.
 const starting = new Set<Promise<void>>()
@@ -64,9 +65,14 @@ export async function checkStart(
       // Allowed because the person named that effort: not judged again. Naming a
       // family lifts only the family rules; decide() applies that lift itself.
       const lifted = real === first.call.family && first.rule === 'typedEffort'
-      const decision = lifted
-        ? null
-        : decide({ ...first.call, family: real, effort }, await loadConfig($), first.sw, first.typed, first.here)
+      let decision = null
+      if (!lifted) {
+        const config = await loadConfig($)
+        // Without this the row would send a fallback to the local model again, and no
+        // Claude rule would look at what it really runs on.
+        const rules = first.offline ? claudeOnly(config) : config
+        decision = decide({ ...first.call, family: real, effort }, rules, first.sw, first.typed, first.here)
+      }
       // "local" now means the switch changed in between: it was allowed when it started.
       if (decision?.verdict === 'block') {
         stopped = render(decision.message, decision.vars)

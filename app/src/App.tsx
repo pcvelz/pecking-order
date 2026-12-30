@@ -32,6 +32,9 @@ const POLL_MS = 1500
 /** Opening the panel asks the server again when its last answer is older than this. */
 const ANSWER_OLD_MS = 30_000
 
+/** While the panel is in view the server is asked again this often. */
+const ASK_AGAIN_MS = 30_000
+
 /** What the page knows about the external provider; the shell reads the key. */
 export type ExternalState = {
   status: 'off' | 'asking' | 'badAddress' | 'noKey' | 'ready' | 'refused' | 'down'
@@ -64,12 +67,12 @@ function useServer(
   backend: Backend,
   config: Config | undefined,
   keep: (plan: Plan) => Promise<void>,
-): ServerState & { refreshIfOld: () => void } {
+): ServerState & { refreshIfOld: () => void; askQuietly: () => void } {
   const kind = config?.server.kind ?? 'none'
   const url = config?.server.url ?? ''
   const key = `${kind} ${url}`
-  const [answered, setAnswered] = React.useState<{ key: string; listed: Offered[] | null } | null>(null)
-  const running = React.useRef<Promise<Offered[] | null>>(Promise.resolve(null))
+  const [answered, setAnswered] = React.useState<{ key: string; listed: Offered[] | 'busy' | null } | null>(null)
+  const running = React.useRef<Promise<Offered[] | 'busy' | null>>(Promise.resolve(null))
   const latest = React.useRef(0)
   const current = React.useRef(config)
   current.current = config
@@ -86,7 +89,7 @@ function useServer(
     running.current = askServer(backend, asked).then((listed) => {
       if (mine !== latest.current) return listed
       setAnswered({ key: `${asked.server.kind} ${asked.server.url}`, listed })
-      if (listed) {
+      if (Array.isArray(listed)) {
         // models seen once stay in the file
         void keep((c) => (c.server.kind === asked.server.kind && c.server.url === asked.server.url ? remember(c, listed) : null))
       }
@@ -99,10 +102,11 @@ function useServer(
 
   const fresh = answered?.key === key ? answered : null
   return {
-    status: kind === 'none' ? 'none' : !fresh ? 'asking' : fresh.listed ? 'connected' : 'down',
-    listed: kind === 'none' ? null : (fresh?.listed ?? null),
+    status: kind === 'none' ? 'none' : !fresh ? 'asking' : fresh.listed === 'busy' ? 'busy' : fresh.listed ? 'connected' : 'down',
+    listed: kind === 'none' || !Array.isArray(fresh?.listed) ? null : fresh.listed,
     answer: () => running.current,
     refresh: () => ask(),
+    askQuietly: () => ask(true),
     refreshIfOld: () => {
       if (Date.now() - askedAt.current > ANSWER_OLD_MS) ask(true)
     },
@@ -220,6 +224,17 @@ export function App({ backend }: { backend: Backend }) {
     const onFocus = () => refresh.current()
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
+  // A server can stop or come back while the panel is open. Hidden, nothing is asked:
+  // the panel closes when it loses the focus.
+  const again = React.useRef(server.askQuietly)
+  again.current = server.askQuietly
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) again.current()
+    }, ASK_AGAIN_MS)
+    return () => clearInterval(timer)
   }, [])
 
   React.useEffect(() => {

@@ -2,11 +2,11 @@
 import type { EngineInterface } from 'claude-code'
 import { FAMILY_LABEL } from '../generated/contracts'
 import { findDefinition } from './definitions'
-import { mayRunHere, modelRoutable, externalOn, type Here } from './config'
+import { mayRunHere, modelExternal, modelRoutable, externalOn, type Here } from './config'
 import { changeConfig, loadConfig } from './files'
 import { notice, sessionNotice, statusText, titleOf } from './messages'
 import { parsePhrase, planAll } from './phrases'
-import { activeSwitch, callerKeyOf, decide, effortOf, familyOf, isLocalSession, isOurRun, type Call, type SessionSwitch, type Typed } from './rules'
+import { activeSwitch, callerKeyOf, claudeOnly, decide, effortOf, familyOf, isLocalSession, isOurRun, type Call, type Decision, type SessionSwitch, type Typed } from './rules'
 import { listOffered } from './server'
 import type { Check } from './start'
 import { automatic, cleanTyped, readTyped } from './typed'
@@ -15,7 +15,7 @@ import type { Config, Family } from './types'
 export type SessionRecord = { typed: Typed; sw: SessionSwitch; seenAt: number; unblock?: boolean }
 
 const KEPT_MS = 30 * 86_400_000
-const NOTHING_TYPED: Typed = { fork: false, families: [], effort: null }
+const NOTHING_TYPED: Typed = { fork: false, families: [], efforts: {} }
 
 // The real path, so a link cannot smuggle a folder in. Absent when the path
 // leads nowhere; a missing path is doubt, and doubt answers "not allowed".
@@ -119,14 +119,30 @@ export async function judge(
   const record = await sessionRecord($)
   const here = await collectHere($)
   const judged = await resolvedConfig($, config)
-  const decision = decide(call, judged, record?.sw ?? null, record?.typed ?? NOTHING_TYPED, here, record?.unblock ?? false)
+  const typed = record?.typed ?? NOTHING_TYPED
+  const unblock = record?.unblock ?? false
+  const decision = decide(call, judged, record?.sw ?? null, typed, here, unblock)
   const family: Family = call.family ?? call.caller ?? 'fable'
   // What the second judgement needs; a fork that passed skips the rules there too.
-  const check: Check =
-    decision.verdict !== 'allow' || ['fork', 'proactiveFork', 'localSession', 'unblockSession'].includes(decision.rule)
+  const checkOf = (passed: Decision, sw: SessionSwitch, offline = false): Check =>
+    passed.verdict !== 'allow' || ['fork', 'proactiveFork', 'localSession', 'unblockSession'].includes(passed.rule)
       ? null
-      : { call, typed: record?.typed ?? NOTHING_TYPED, sw: record?.sw ?? null, rule: decision.rule, here }
-  return { config: judged, cwd, decision, family, effort: call.effort, check }
+      : { call, typed, sw, rule: passed.rule, here, ...(offline ? { offline } : {}) }
+  // Set when a row sent this call to a local model and the profile lets Claude stand in
+  // for a server that is down: the same call, judged by the Claude rules. The caller of
+  // judge asks the server. Never for a session switch or an external model.
+  const onClaude =
+    decision.verdict === 'local' &&
+    decision.via === 'row' &&
+    judged.profiles[judged.profile].claudeWhenOffline === true &&
+    Object.hasOwn(judged.localModels, decision.model) &&
+    !modelExternal(judged, decision.model)
+      ? () => {
+          const again = decide(call, claudeOnly(judged), null, typed, here, unblock)
+          return { decision: again, check: checkOf(again, null, true) }
+        }
+      : null
+  return { config: judged, cwd, decision, family, effort: call.effort, check: checkOf(decision, record?.sw ?? null), onClaude }
 }
 
 export async function showStatus($: EngineInterface): Promise<void> {

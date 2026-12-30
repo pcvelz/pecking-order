@@ -51,6 +51,8 @@ type World = {
   locked?: string[]
   // When a file was last written; the others just now.
   written?: Record<string, number>
+  // The local server answers 503: it is loading a model.
+  busy?: boolean
 }
 
 // Everything beneath the mod: files in memory, and records of what was shown.
@@ -118,7 +120,10 @@ function world(on: any, w: World = {}) {
   })
   on('fs.remove', (_: unknown, e: { path: string }) => ({ value: files.delete(e.path) }))
   on('agent.offer', () => ({ isOffered: true }))
-  on('http.fetch', () => {
+  const fetched: string[] = []
+  on('http.fetch', (_: unknown, e: { url: string }) => {
+    fetched.push(e.url)
+    if (w.busy) return { value: { status: 503, text: 'Loading model' } }
     if (w.serves) return { value: { status: 200, text: JSON.stringify({ data: w.serves.map((id) => ({ id })) }) } }
     throw new Error('no server')
   })
@@ -161,7 +166,7 @@ function world(on: any, w: World = {}) {
   on('session.measure', (_: unknown, e: { changed: string[] }) => ({ changed: e.changed }))
   const saved = () => JSON.parse(files.get(CONFIG)!) as Config
   const activity = () => JSON.parse(files.get(`${DIR}/activity/${SID}.json`) ?? '[]')
-  return { files, store, toasts, statuses, ran, requests, saved, activity, clock, releaseHang: () => releaseHang?.() }
+  return { files, store, toasts, statuses, ran, requests, fetched, saved, activity, clock, releaseHang: () => releaseHang?.() }
 }
 
 const agentFile = (name: string, fields: string) => `---\nname: ${name}\ndescription: d\n${fields}\n---\nx`
@@ -360,6 +365,19 @@ describe('the Agent tool', () => {
     expect((await agent($, { model: 'fable' })).deny).toBeUndefined()
     await type($, 'carry on')
     expect((await agent($, { model: 'fable' })).deny).toMatch('not Fable')
+  })
+
+  test('a model typed with an effort: from its own session, that effort only, that prompt only', async ($, on) => {
+    world(on)
+    await step($, 'claude-opus-5-5')
+    await type($, 'We use a trace, no? If not we HAVE to dispatch opus medium agent, it is mandatory')
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'opus', effort: 'high' })).deny).toBe(render('typedEffort', { max: 'medium', asked: 'high' }))
+    await type($, 'use opus')
+    expect((await agent($, { model: 'opus', effort: 'low' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('at low at most')
+    await type($, 'carry on')
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('not Opus')
   })
 
   test('an automatic line takes nothing away and gives nothing', async ($, on) => {
@@ -1613,5 +1631,159 @@ describe('the old command of a run whose model is red now', () => {
     world(on, { files: files(), storeFails: () => true })
     const r = await bash($, `claude -p "Read x" ${start}`)
     expect(r.deny).toBeUndefined()
+  })
+})
+
+describe('Claude when the local server is offline', () => {
+  // Haiku's row runs on Qwen4; the server does not respond unless the test says otherwise.
+  const offline = (change: (c: Config) => void = () => {}) => ({
+    [CONFIG]: JSON.stringify(
+      config(c => {
+        c.profiles.normal.claudeWhenOffline = true
+        c.profiles.normal.rows.haiku.local = 'qwen4'
+        change(c)
+      }),
+    ),
+  })
+  const RAN = { at: NOW, project: 'my project', family: 'haiku', effort: 'low', verdict: 'allow', text: 'Qwen4 is offline. Ran on Claude.' }
+  const DOWN = 'Blocked: Haiku is routed to Qwen4, but the Splash server'
+  const switched = { typed: { fork: false, families: [], effort: null }, sw: { target: 'qwen4', at: NOW }, seenAt: NOW }
+
+  test('the call runs on Claude, is noted, and the server was asked once', async ($, on) => {
+    const w = world(on, { files: offline() })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    expect(w.ran).toEqual(['the task'])
+    expect(w.activity()).toEqual([RAN])
+    expect(w.fetched.length).toBe(1)
+  })
+
+  test('the next call asks again', async ($, on) => {
+    const options: World = { files: offline() }
+    const w = world(on, options)
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBeUndefined()
+    options.serves = ['q4']
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
+    expect(w.fetched.length).toBe(2)
+  })
+
+  test('with the setting off the call is blocked', async ($, on) => {
+    const w = world(on, { files: offline(c => (c.profiles.normal.claudeWhenOffline = false)) })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch(DOWN)
+    expect(w.ran).toEqual([])
+  })
+
+  test('the Claude rules apply: the maximum effort, none and cheaper models', async ($, on) => {
+    const w = world(on, { files: offline() })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { effort: 'high' })).deny).toBe(render('effortTooHigh', { family: 'Haiku', max: 'medium', asked: 'high' }))
+    expect(w.activity()[0]).toMatchObject({ verdict: 'block', text: 'Blocked: Haiku may run at medium at most, this call asks for high.' })
+    w.files.set(CONFIG, offline(c => (c.profiles.normal.rows.haiku.effort = 'none'))[CONFIG]!)
+    expect((await agent($)).deny).toBe(render('effortNone', { family: 'Haiku' }))
+    await step($, 'claude-haiku-5-5')
+    w.files.set(CONFIG, offline()[CONFIG]!)
+    expect((await agent($)).deny).toBe(render('notLower', { caller: 'Haiku', family: 'Haiku' }))
+    expect(w.ran).toEqual([])
+    expect(w.activity().map((one: { verdict: string }) => one.verdict)).toEqual(['block', 'block', 'block'])
+  })
+
+  test('a session switch keeps the block', async ($, on) => {
+    const w = world(on, { files: offline(), store: { [`session.${SID}`]: switched } })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch(DOWN)
+    expect((await spawn($)).deny).toMatch('Workflow agents cannot run locally yet')
+    expect(w.ran).toEqual([])
+  })
+
+  test('an external model keeps its block', async ($, on) => {
+    const external = (c: Config) => {
+      c.external = { url: 'https://provider.test/api', keyFile: null }
+      c.localModels.far = { ...c.localModels.qwen4!, title: 'Far', external: true }
+      c.profiles.normal.rows.haiku.external = 'far'
+    }
+    const w = world(on, { files: offline(external) })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('the external provider is not ready')
+    expect(w.ran).toEqual([])
+    expect(w.fetched).toEqual([])
+  })
+
+  test('a server that is up without the model keeps the block', async ($, on) => {
+    world(on, { files: offline(), serves: ['other'] })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('does not offer that model')
+  })
+
+  test('a busy server is not offline', async ($, on) => {
+    const w = world(on, { files: offline(), busy: true })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toBe(render('serverBusy', { family: 'Haiku', model: 'Qwen4', server: 'Splash' }))
+    expect((await agent($, { isolation: 'worktree' })).deny).toMatch('cannot get its own worktree')
+    expect((await spawn($)).deny).toMatch('Workflow agents cannot run locally yet')
+    expect(w.ran).toEqual([])
+  })
+
+  test('a busy server hands out the command for a model it loads on demand', async ($, on) => {
+    world(on, { files: offline(c => (c.localModels.qwen4!.loadsOnDemand = true)), busy: true })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
+  })
+
+  test('a worktree call goes to Claude', async ($, on) => {
+    const w = world(on, { files: offline() })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { isolation: 'worktree' })).deny).toBeUndefined()
+    expect(w.activity()).toEqual([RAN])
+    expect(w.fetched.length).toBe(1)
+  })
+
+  test('a worktree call stays refused while the server is up', async ($, on) => {
+    world(on, { files: offline(), serves: ['q4'] })
+    await step($, 'claude-sonnet-5-6')
+    expect((await agent($, { isolation: 'worktree' })).deny).toMatch('cannot get its own worktree')
+  })
+
+  test('a Workflow agent falls back the same way', async ($, on) => {
+    const options: World = { files: offline() }
+    const w = world(on, options)
+    await step($, 'claude-sonnet-5-6')
+    const started = await spawn($, { workflow: { runId: 'wf_1', agentIndex: 1 } })
+    expect(started.deny).toBeUndefined()
+    expect(w.activity()).toEqual([{ ...RAN, effort: null }])
+    expect(await request($, started.agentId, 'claude-haiku-5-5', 'max')).toBe('')
+    const wrong = (await spawn($)).agentId
+    expect(await request($, wrong, 'claude-opus-5-5')).toBe(render('notLower', { caller: 'Sonnet', family: 'Opus' }))
+    expect((await spawn($, { model: 'opus' })).deny).toMatch('Blocked:')
+    options.serves = ['q4']
+    expect((await spawn($)).deny).toMatch('Workflow agents cannot run locally yet')
+  })
+
+  // The whole path: tool.call falls back, agent.spawn takes its check over, turn.step judges again.
+  test('a subagent that fell back is not stopped at its start', async ($, on) => {
+    const w = world(on, { files: offline(), inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5')).toBe('')
+    expect(w.requests).toEqual([id])
+    expect(w.fetched.length).toBe(1)
+  })
+
+  test('a subagent that fell back is still stopped on a higher effort', async ($, on) => {
+    const w = world(on, { files: offline(), inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-haiku-5-5', 'high')).toBe(render('effortTooHigh', { family: 'Haiku', max: 'medium', asked: 'high' }))
+    expect(w.requests).toEqual([])
+  })
+
+  test('a subagent that fell back is still stopped on a wrong model, also one whose row is local', async ($, on) => {
+    const both = offline(c => (c.profiles.normal.rows.sonnet.local = 'qwen4'))
+    const w = world(on, { files: both, inside: e => spawning($)(e) })
+    await step($, 'claude-sonnet-5-6')
+    const id = (await agent($)).result
+    expect(await request($, id, 'claude-sonnet-5-6')).toBe(NOT_LOWER)
+    expect(w.requests).toEqual([])
   })
 })
