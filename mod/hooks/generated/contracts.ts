@@ -109,8 +109,8 @@ export const MESSAGES: Record<MessageKey, string[]> = {
     "Load the model, or pick another box for {family} in Pecking Order. Do not use another model instead."
   ],
   "notLower": [
-    "Blocked: a {caller} session may only start a lower model, not {family}.",
-    "Use a lower model, or do the work yourself."
+    "Blocked: a {caller} session may only start a cheaper model, not {family}.",
+    "Use a cheaper model, or do the work yourself."
   ],
   "effortNone": [
     "Blocked: {family} subagents are off.",
@@ -161,7 +161,7 @@ export const MESSAGES: Record<MessageKey, string[]> = {
 export const HELP: Record<HelpKey, string> = {
   "profile": "Which set of subagent limits is in use. Normal is the everyday set and Save is the thriftier one. Each keeps its own settings.",
   "save": "Saves usage: Sonnet and Haiku subagents run on a model that is not Claude. If none was picked yet, or it is gone, you are asked to pick one first.",
-  "onlyLowerModels": "A subagent must use a lower model than its caller (lowest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
+  "onlyLowerModels": "A subagent must use a cheaper model than its caller (cheapest first: Haiku, Sonnet, Opus, Fable). Typing the model's name allows it for that message.",
   "blockForks": "Blocks forks, which are subagents that copy the whole conversation. Typing \"fork\" in your message allows one.",
   "provider": "The program that serves your local models: Splash or llama.cpp (start it with --jinja for tools). None hides the local boxes.",
   "serverUrl": "The address of your local model server. If it does not respond, subagents sent to it are blocked. They never fall back to Claude.",

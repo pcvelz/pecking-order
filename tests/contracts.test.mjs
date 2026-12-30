@@ -173,8 +173,8 @@ const MESSAGES = {
     `Load the model, or ${PICK} Do not use another model instead.`,
   ],
   notLower: [
-    'Blocked: a {caller} session may only start a lower model, not {family}.',
-    'Use a lower model, or do the work yourself.',
+    'Blocked: a {caller} session may only start a cheaper model, not {family}.',
+    'Use a cheaper model, or do the work yourself.',
   ],
   effortNone: [
     'Blocked: {family} subagents are off.',
@@ -280,6 +280,13 @@ test('one version everywhere', () => {
   for (const path of ['app/src-tauri/Cargo.toml', 'app/src-tauri/Cargo.lock']) {
     assert.equal(text(path).match(/name = "pecking-order"\nversion = "([^"]*)"/)?.[1], version, path)
   }
+})
+
+// The menu installs itself from the plugin, so an old one in there would never be replaced.
+test('the menu in the plugin is of the same version', () => {
+  const plist = text('mod/menu/macos/Pecking Order.app/Contents/Info.plist')
+  const version = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/)?.[1]
+  assert.equal(version, json('mod/.claude-plugin/plugin.json').version)
 })
 
 // Without a signature over the whole app, macOS calls a downloaded one damaged.

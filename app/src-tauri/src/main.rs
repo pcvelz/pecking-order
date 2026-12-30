@@ -2,6 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+#[cfg(target_os = "macos")]
+mod install;
 #[cfg(target_os = "linux")]
 mod linux_rendering;
 mod panel;
@@ -136,6 +138,29 @@ fn main() {
     let rendering = linux_rendering::configure_environment();
 
     let dir = files::data_dir(|name| std::env::var(name).ok()).expect("no home folder");
+
+    // The plugin starts the app once per version to install it; a login start
+    // of a gone plugin forgets it. Both end here.
+    #[cfg(target_os = "macos")]
+    if let Some(argument) = std::env::args().nth(1) {
+        match argument.as_str() {
+            install::INSTALL => {
+                if let Err(error) = install::run(&dir) {
+                    eprintln!("Pecking Order: {error}");
+                    std::process::exit(1);
+                }
+                return;
+            }
+            install::LOGIN if install::orphaned(&dir) => {
+                if let Ok(home) = std::env::var("HOME") {
+                    install::forget(&install::Places::of(home.as_ref(), &dir));
+                }
+                return;
+            }
+            _ => {}
+        }
+    }
+
     files::remove_old_runs(&dir, SystemTime::now());
 
     let app = tauri::Builder::default();

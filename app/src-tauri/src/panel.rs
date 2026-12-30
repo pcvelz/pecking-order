@@ -303,13 +303,16 @@ pub fn build(app: &mut App) -> tauri::Result<()> {
         _ => {}
     });
 
-    // Whoever starts the app sees at once where it lives.
-    let handle = app.handle().clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(600));
-        let app = handle.clone();
-        let _ = handle.run_on_main_thread(move || open(&app));
-    });
+    // Whoever starts the app sees at once where it lives. A login start stays
+    // quiet: the panel opens at the first click.
+    if std::env::args().nth(1).as_deref() != Some("--login") {
+        let handle = app.handle().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || open(&app));
+        });
+    }
     Ok(())
 }
 

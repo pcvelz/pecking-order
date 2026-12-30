@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 export const LABELS = {
   profile: 'Profile',
   save: 'Save',
-  onlyLowerModels: 'Lower models only',
+  onlyLowerModels: 'Cheaper models only',
   blockForks: 'Block forks',
   provider: 'Local AI provider',
   serverUrl: 'Server address',

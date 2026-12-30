@@ -66,7 +66,7 @@ pub fn write_config(dir: &Path, expected: &str, next: &str) -> Result<(), Confli
 
 // From cc-switch (MIT), see THIRD_PARTY.md: write a temporary file beside the
 // target and rename it into place, through a symlink to the file it points at.
-fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
+pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     // A linked file (dotfiles) stays a link: replace what it points at.
     let linked = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
