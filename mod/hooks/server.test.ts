@@ -8,7 +8,8 @@ type Answer = { status?: number; body?: unknown; text?: string } | 'refused' | '
 
 // A fake `$.http`: one answer per URL. A silent server rejects only after the
 // timeout the caller gave (30 s when none), which is added up in `waited`.
-function fake(answers: Record<string, Answer>, world: { key?: string | null } = {}) {
+// A list of answers is given one by one; its last one stays.
+function fake(answers: Record<string, Answer | Answer[]>, world: { key?: string | null } = {}) {
   const seen: string[] = []
   const state = { waited: 0 }
   const files: Record<string, string> = {}
@@ -16,8 +17,10 @@ function fake(answers: Record<string, Answer>, world: { key?: string | null } = 
   const $ = {
     http: {
       fetch: async (url: string, init?: { timeoutMs?: number }) => {
+        const turn = seen.filter((one) => one === url).length
         seen.push(url)
-        const answer = answers[url] ?? { status: 404, text: 'not found' }
+        const planned = answers[url] ?? { status: 404, text: 'not found' }
+        const answer = Array.isArray(planned) ? planned[Math.min(turn, planned.length - 1)]! : planned
         if (answer === 'refused') throw new Error('connect ECONNREFUSED')
         if (answer === 'silent') {
           state.waited += init?.timeoutMs ?? 30000
@@ -45,7 +48,6 @@ const splash: Server = { kind: 'splash', url: BASE }
 const llama: Server = { kind: 'llamacpp', url: `${BASE}/` }
 const V1 = `${BASE}/v1/models`
 const ROUTER = `${BASE}/models`
-
 const model = (id: string, loadsOnDemand = false): LocalModel => ({
   id,
   title: id,
@@ -70,17 +72,31 @@ describe('check', () => {
     }
   })
 
-  test('a server that never answers is down within 5 seconds', async () => {
+  test('a server that never answers is asked twice, and is down within 11 seconds', async () => {
     const f = fake({ [V1]: 'silent' })
     expect(await check(f.$, splash, model('wanted'))).toBe('down')
-    expect(f.state.waited).toBe(3000)
+    expect(f.seen).toEqual([V1, V1])
+    expect(f.state.waited).toBe(11000)
   })
 
-  test('llama.cpp that stops answering on its second list is still down within 5 seconds', async () => {
+  test('a server that is only slow, on a busy machine, is not down', async () => {
+    const f = fake({ [V1]: ['silent', listing('wanted')] })
+    expect(await check(f.$, splash, model('wanted'))).toBe('ok')
+    const router = fake({ [V1]: listing('other'), [ROUTER]: ['silent', listing('wanted')] })
+    expect(await check(router.$, llama, model('wanted'))).toBe('ok')
+  })
+
+  test('llama.cpp that stops answering on its second list is still down within 20 seconds', async () => {
     const f = fake({ [V1]: listing('other'), [ROUTER]: 'silent' })
     expect(await check(f.$, llama, model('wanted'))).toBe('down')
-    // The first answer may have used up to 3000 ms of the 5000.
-    expect(f.state.waited).toBeLessThan(2000)
+    // The first list may have used up to 11 of the 20 seconds.
+    expect(f.state.waited).toBeLessThan(9000)
+  })
+
+  test('an answer, also an error, is not asked for again', async () => {
+    const f = fake({ [V1]: { status: 503, text: 'overloaded' } })
+    expect(await check(f.$, splash, model('wanted'))).toBe('down')
+    expect(f.seen).toEqual([V1])
   })
 
   test('llama.cpp: a model only the router list has is ok', async () => {

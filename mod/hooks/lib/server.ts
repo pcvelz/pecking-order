@@ -5,18 +5,28 @@ import { externalKeyFile } from './files'
 import { isOffered, mergeListing, type Offered } from './models'
 import type { Config, LocalModel, Server } from './types'
 
-// Together under 5 seconds: a subagent call must not hang on a silent server.
-const FIRST_MS = 3000
-const SECOND_MS = 1500
+// How long each question may take, and the same question once more: on a machine with a lot
+// to do a server that is up can need seconds. One that refuses is asked twice at no cost.
+// Together under 20 seconds: a subagent call must not hang on a silent server.
+const FIRST_MS = [3000, 8000]
+const SECOND_MS = [1500, 7000]
 
 // A 503 with one of these texts is a server that swaps or loads a model: it is not down.
 export const isBusy = (status: number, text: string): boolean => status === 503 && /a swap is running|loading model/i.test(text)
 
-// Null when the server is down: refused, too slow, not 200 or not a model list.
-async function fetchList($: any, server: Server, path: string, timeoutMs: number): Promise<Offered[] | 'busy' | null> {
+// Null when the server is down: refused or too slow twice, not 200 or not a model list.
+async function fetchList($: any, server: Server, path: string, limits: number[]): Promise<Offered[] | 'busy' | null> {
   if (server.kind === 'none') return null
+  const ask = async (ms: number[]): Promise<{ status: number; text: string }> => {
+    try {
+      return await $.http.fetch(`${server.url.replace(/\/+$/, '')}${path}`, { timeoutMs: ms[0] })
+    } catch (error) {
+      if (ms.length === 1) throw error
+      return ask(ms.slice(1))
+    }
+  }
   try {
-    const answer = await $.http.fetch(`${server.url.replace(/\/+$/, '')}${path}`, { timeoutMs })
+    const answer = await ask(limits)
     if (isBusy(answer.status, answer.text)) return 'busy'
     if (answer.status !== 200) return null
     const body = JSON.parse(answer.text)

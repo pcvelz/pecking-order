@@ -356,7 +356,7 @@ describe('Limits tab', () => {
 
       focus.mockReturnValue(false) // the panel is put away
       await vi.advanceTimersByTimeAsync(120_000)
-      expect(backend.asked).toHaveLength(3)
+      expect(backend.asked).toHaveLength(4) // the refused one was asked twice
     } finally {
       focus.mockRestore()
       vi.useRealTimers()

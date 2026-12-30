@@ -1649,13 +1649,16 @@ describe('Claude when the local server is offline', () => {
   const DOWN = 'Blocked: Haiku is routed to Qwen4, but the Splash server'
   const switched = { typed: { fork: false, families: [], effort: null }, sw: { target: 'qwen4', at: NOW }, seenAt: NOW }
 
-  test('the call runs on Claude, is noted, and the server was asked once', async ($, on) => {
+  // One round of questions per call: the list, and once more because it was refused.
+  const ROUND = 2
+
+  test('the call runs on Claude, is noted, and the server was asked in one round', async ($, on) => {
     const w = world(on, { files: offline() })
     await step($, 'claude-sonnet-5-6')
     expect((await agent($)).deny).toBeUndefined()
     expect(w.ran).toEqual(['the task'])
     expect(w.activity()).toEqual([RAN])
-    expect(w.fetched.length).toBe(1)
+    expect(w.fetched.length).toBe(ROUND)
   })
 
   test('the next call asks again', async ($, on) => {
@@ -1665,7 +1668,7 @@ describe('Claude when the local server is offline', () => {
     expect((await agent($)).deny).toBeUndefined()
     options.serves = ['q4']
     expect((await agent($)).deny).toMatch('Haiku subagents run on Qwen4 here.')
-    expect(w.fetched.length).toBe(2)
+    expect(w.fetched.length).toBe(ROUND + 1)
   })
 
   test('with the setting off the call is blocked', async ($, on) => {
@@ -1736,7 +1739,7 @@ describe('Claude when the local server is offline', () => {
     await step($, 'claude-sonnet-5-6')
     expect((await agent($, { isolation: 'worktree' })).deny).toBeUndefined()
     expect(w.activity()).toEqual([RAN])
-    expect(w.fetched.length).toBe(1)
+    expect(w.fetched.length).toBe(ROUND)
   })
 
   test('a worktree call stays refused while the server is up', async ($, on) => {
@@ -1767,7 +1770,7 @@ describe('Claude when the local server is offline', () => {
     const id = (await agent($)).result
     expect(await request($, id, 'claude-haiku-5-5')).toBe('')
     expect(w.requests).toEqual([id])
-    expect(w.fetched.length).toBe(1)
+    expect(w.fetched.length).toBe(ROUND)
   })
 
   test('a subagent that fell back is still stopped on a higher effort', async ($, on) => {

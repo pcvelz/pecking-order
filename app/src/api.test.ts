@@ -22,6 +22,18 @@ describe('asking the server', () => {
     }
     expect(await askServer(backend, sample())).toBeNull()
   })
+
+  it('asks a slow server once more, and lists each model once', async () => {
+    const backend = new FakeBackend()
+    const quick = backend.getJson.bind(backend)
+    let asked = 0
+    backend.getJson = async (url, timeoutMs) => {
+      if (asked++ === 0) throw 'timeout: global'
+      return quick(url, timeoutMs)
+    }
+    const listed = await askServer(backend, sample())
+    expect(Array.isArray(listed) && listed.length).toBe(backend.serves!.length)
+  })
 })
 
 describe('offeredKeys', () => {
