@@ -2,7 +2,7 @@ import { MESSAGES } from '../generated/contracts'
 import { FAMILIES } from './config'
 import { NOTICES } from './messages'
 import type { Typed } from './rules'
-import { asked, negated } from './sentence'
+import { asked, negated, ordered } from './sentence'
 import type { Effort, Family } from './types'
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -50,9 +50,13 @@ const NOUN = '(?:effort|thinking|reasoning)'
 const FOLLOWS =
   '(?=[ \\t]*(?:$|\\n)|[ \\t]*[^\\p{L}\\p{N}\\s_-]|\\s+-\\s' +
   `|\\s+(?:effort|thinking|reasoning|subagents?|agents?|please|for)${AFTER})`
+// What may stand between a model's name and its level: a version and an agent word, as in
+// "sonnet 5.6 medium" and "opus subagent medium". No other words: "the Opus 4 series, that in
+// high context" names no effort.
+const BETWEEN = '(?:[ \\t]+\\d+(?:\\.\\d+)?)?(?:[ \\t]+(?:sub[- ]?)?agents?)?'
 // A level right behind a model's name counts whatever follows: "opus medium", "opus: medium".
 const PAIR = new RegExp(
-  `${BEFORE}(${FAMILY})(?:[ \\t:=]+(?:${NOUN}[ \\t:=]+)?(${LEVEL})${AFTER}|\\s+(?:at|on)\\s+(${LEVEL})${AFTER}${FOLLOWS})`,
+  `${BEFORE}(${FAMILY})${BETWEEN}(?:[ \\t:=]+(?:${NOUN}[ \\t:=]+)?(${LEVEL})${AFTER}|\\s+(?:at|on)\\s+(${LEVEL})${AFTER}${FOLLOWS})`,
   'giu',
 )
 // A second level right behind the first: "haiku medium to high", "opus low/medium".
@@ -64,7 +68,9 @@ const SECOND = new RegExp(`^\\s*,?\\s*(?:/|(?:or|and|to)\\s)\\s*(${LEVEL})${AFTE
 function typedEfforts(text: string): Partial<Record<Family, Effort>> {
   const found = new Map<Family, Effort | null>()
   for (const match of text.matchAll(PAIR)) {
-    if (negated(text, match.index) || asked(text, match.index)) continue
+    if (negated(text, match.index)) continue
+    // "is opus high better?" asks about it, "can you dispatch opus high?" asks for it.
+    if (asked(text, match.index) && !ordered(text, match.index)) continue
     const family = match[1]!.toLowerCase() as Family
     const level = (match[2] ?? match[3])!.toLowerCase() as Effort
     const second = SECOND.exec(text.slice(match.index + match[0].length))?.[1]?.toLowerCase() ?? level

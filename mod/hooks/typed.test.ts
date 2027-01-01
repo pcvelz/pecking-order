@@ -4,6 +4,9 @@ import { render } from './lib/messages'
 import { automatic, cleanTyped, readTyped } from './lib/typed'
 import type { MessageKey } from './lib/types'
 
+// The "not" is about the folders, not about the model.
+const ARROW = "please skip any folder that's not part of project 1 / 2 in the check => opus medium"
+
 describe('effort words', () => {
   const table: [string, string, string | null][] = [
     ['the misfire sentence', 'do as much as possible on the high loads. High load is exactly the deadlock', null],
@@ -77,6 +80,29 @@ describe('effort words', () => {
     ['if not, with a comma', 'if not, opus medium', 'opus medium'],
     ['a refusal behind if not', 'if not we should never use opus medium', null],
     ['if not the model itself', 'if not opus medium', null],
+    // what stands behind an arrow is the instruction: a "not" before it refuses nothing
+    ['an arrow ends a refusal', ARROW, 'opus medium'],
+    ['a thin arrow too', 'skip what is not ours -> opus medium', 'opus medium'],
+    ['a unicode arrow too', 'skip what is not ours → opus medium', 'opus medium'],
+    ['a double unicode arrow too', 'skip what is not ours ⇒ opus medium', 'opus medium'],
+    ['a refusal behind the arrow', "the docs => don't use opus medium", null],
+    ['a refusal without an arrow stays', 'do not run this on opus medium', null],
+    // an agent word or a version between the model and its level
+    ['subagent in between', 'dispatch Opus subagent medium and let it look', 'opus medium'],
+    ['agent in between', 'find out with a Sonnet agent medium what it is', 'sonnet medium'],
+    ['a version in between', 'go on, sonnet 5.6 medium', 'sonnet medium'],
+    ['a version alone is no level', 'the Opus 4 series, that in high context it forgets things', null],
+    ['an agent word and then prose', 'dispatch the Sonnet agent. How low is the disk', null],
+    // a request is an order, whatever its verb looks like; a question about it is not
+    ['can you, with a word in between', 'can you rather dispatch opus medium for the review, based on our notes?', 'opus medium'],
+    ['can you please first', 'okay, can you please first dispatch a Sonnet medium agent for this?', 'sonnet medium'],
+    ['can we, with a typo in the verb', 'here is the file, can we dipsatch sonnet medium on it?', 'sonnet medium'],
+    ['where we can', 'Is there something left where we can dispatch an Opus medium agent for?', 'opus medium'],
+    ['please, with a question at the end', 'please do an opus low dispatch, that is what I propose, can it work?', 'opus low'],
+    ['the question is a later clause', 'meanwhile dipsatch opus medium to look, shouldnt it be done by now?', 'opus medium'],
+    ['a question about a past run', 'Did an Opus medium agent also check the claim?', null],
+    ['why can we', 'why can we not see opus high here?', null],
+    ['what can we', 'what can we expect of opus high?', null],
   ]
 
   const pairs = (text: string) =>
@@ -118,6 +144,17 @@ describe('families and fork', () => {
     expect(readTyped('never use Opus here').families).toEqual([])
     expect(readTyped('do this without a fork, and not on fable').fork).toBe(false)
     expect(readTyped('do this without a fork, and not on fable').families).toEqual([])
+  })
+
+  test('a "not" before an arrow refuses nothing behind it', () => {
+    expect(readTyped(ARROW).families).toEqual(['opus'])
+  })
+
+  test('"can\'t you" asks for it, "you can\'t" refuses it', () => {
+    expect(readTyped("Can't you do the whole walkthrough in Sonnet here?").families).toEqual(['sonnet'])
+    expect(readTyped('why cant we let haiku commit these changes').families).toEqual(['haiku'])
+    expect(readTyped("you can't use opus here").families).toEqual([])
+    expect(readTyped("we can't use opus here").families).toEqual([])
   })
 
   test('a family without a level forces nothing', () => {

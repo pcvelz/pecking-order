@@ -31,6 +31,8 @@ type World = {
   onWrite?: (path: string, files: Map<string, string>) => void
   onRename?: (to: string, files: Map<string, string>) => void
   cwd?: () => string
+  // the session asked about; SID by default
+  sid?: () => string
   started?: (agentId: string) => void
   // Spawns the engine holds back until the test calls releaseHang:
   // next() inside the mod hangs.
@@ -77,7 +79,7 @@ function world(on: any, w: World = {}) {
   on('store.keys', () => ({ value: [...store.keys()] }))
   mock.env(on, { HOME: '/home/u', ...w.env })
   const clock = mock.clock(on, { now: NOW })
-  on('session.id', () => ({ value: SID }))
+  on('session.id', () => ({ value: w.sid?.() ?? SID }))
   on('session.cwd', () => ({ value: w.cwd ? w.cwd() : CWD }))
   on('session.root', () => ({ value: w.root ?? (w.cwd ? w.cwd() : CWD) }))
   on('session.model', () => ({ value: w.model ?? 'claude-fable-5-1' }))
@@ -380,6 +382,50 @@ describe('the Agent tool', () => {
     expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('not Opus')
   })
 
+  test('a model and effort behind an arrow: that effort only, in that session only', async ($, on) => {
+    let sid = SID
+    world(on, {
+      sid: () => sid,
+      files: withConfig({
+        '/work/.claude/agents/om.md': agentFile('opus-medium-executor', 'model: opus\neffort: medium'),
+        '/work/.claude/agents/oh.md': agentFile('opus-high-executor', 'model: opus\neffort: high'),
+      }),
+    })
+    await step($, 'claude-opus-5-5', 'high')
+    await type($, "please skip any folder that's not part of project 1 / 2 in the check => opus medium")
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toBeUndefined()
+    for (const asked of ['low', 'high', 'xhigh']) {
+      expect((await agent($, { model: 'opus', effort: asked })).deny).toBe(render('typedEffort', { max: 'medium', asked }))
+    }
+    const typed = (subagent_type: string) => agent($, { subagent_type, model: undefined, effort: undefined })
+    expect((await typed('opus-medium-executor')).deny).toBeUndefined()
+    expect((await typed('opus-high-executor')).deny).toBe(render('typedEffort', { max: 'medium', asked: 'high' }))
+    sid = 'sid-another1'
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('not Opus')
+  })
+
+  test('a model that is only pasted, or named by a tool, allows nothing', async ($, on) => {
+    world(on)
+    await step($, 'claude-opus-5-5')
+    await type($, 'look at this <pasted_content id="1">=> opus medium</pasted_content>')
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('not Opus')
+    await type($, '=> opus medium', { kind: 'task-notification' })
+    expect((await agent($, { model: 'opus', effort: 'medium' })).deny).toMatch('not Opus')
+  })
+
+  test('a model without a maximum runs at the effort of the main agent, for its subagents too', async ($, on) => {
+    world(on)
+    await step($, 'claude-opus-5-5', 'high')
+    await step($, 'claude-sonnet-5-6', 'low', 'sub1')
+    await type($, 'use fable')
+    expect((await agent($, { model: 'fable', effort: 'high' })).deny).toBeUndefined()
+    expect((await agent($, { model: 'fable', effort: undefined })).deny).toBeUndefined()
+    expect((await agent($, { model: 'fable', effort: 'high', agentId: 'sub1' })).deny).toBeUndefined()
+    const wrong = render('sessionEffort', { family: 'Fable', max: 'high', asked: 'low' })
+    expect((await agent($, { model: 'fable', effort: 'low' })).deny).toBe(wrong)
+    expect((await agent($, { model: 'fable', effort: 'low', agentId: 'sub1' })).deny).toBe(wrong)
+  })
+
   test('an automatic line takes nothing away and gives nothing', async ($, on) => {
     const w = world(on)
     await step($, 'claude-opus-5-5')
@@ -546,7 +592,7 @@ describe('the second judgement, on what really runs', () => {
     const id = (await agent($, { model: 'fable' })).result
     await type($, 'carry on')
     expect(await request($, id, 'claude-fable-5-1', 'high')).toBe(
-      render('effortTooHigh', { family: 'Fable', max: 'low', asked: 'high' }),
+      render('sessionEffort', { family: 'Fable', max: 'low', asked: 'high' }),
     )
   })
 

@@ -114,7 +114,7 @@ Hover over a control in the panel to see its text.
 | Server address | The address of your local model server. If it does not respond, subagents sent to it are blocked, unless "Use Claude when local is offline" is on. |
 | Claude box | The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed the model with that effort, like "opus medium". |
 | Greyed-out Claude box | Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude. |
-| None box | No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most. |
+| None box | No subagents on this Claude model. Typing the model's name allows one for that message, at the effort of your session. |
 | Local box | Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only. |
 | Local box, on | Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes. |
 | Local box, blocked | Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it. |
@@ -140,11 +140,11 @@ Hover over a control in the panel to see its text.
 
 What you type changes the limits for that one prompt:
 
-- **A model's name**, for example "fable" or "opus", lets that model through the cheaper-model rule. A model set to none is then allowed up to low effort, and one set to a local or external model runs on Claude for that message, within the effort of its greyed-out box.
-- **A model's name with an effort right behind it**, such as "opus medium", allows that model at exactly that effort, also above the row's limit. A lower or a higher call on that model is blocked; other models keep their own limits. An effort without a model ("high effort") changes nothing, "max" never counts, and with two efforts for one model only the name counts.
+- **A model's name**, for example "fable" or "opus", lets that model through the cheaper-model rule. A model set to none has no maximum of its own, so it then runs at exactly the effort of your session. One set to a local or external model runs on Claude for that message, within the effort of its greyed-out box.
+- **A model's name with an effort right behind it**, such as "opus medium", allows that model at exactly that effort, also above the row's limit. A lower or a higher call on that model is blocked; other models keep their own limits. An effort without a model ("high effort") changes nothing, "max" never counts, and with two efforts for one model only the name counts. A version or the word "agent" may stand in between: "sonnet 5.6 medium", "opus subagent medium". A request counts ("can you dispatch opus medium?"), a question about it does not ("is opus high better?").
 - **"fork" or "forked"** allows a fork.
 
-"don't", "not", "never" or "without" earlier in the same part of the sentence cancels it: "don't use opus" allows nothing. "If not, ..." and "if not we ..." cancel nothing.
+"don't", "not", "never" or "without" earlier in the same part of the sentence cancels it: "don't use opus" allows nothing. "If not, ...", "if not we ..." and "can't you ..." cancel nothing, and an arrow starts a new part: "skip what is not ours => opus medium" allows Opus at medium.
 
 Only text you enter counts, also while Claude is working and in the prompt of a `claude -p` run. Text from an agent, another session or a tool never counts. Pasted blocks are filtered out where Claude Code marks them, so this is best effort.
 
@@ -355,6 +355,7 @@ A routed task is not a refusal: its first line says where the subagent runs, and
 | `Blocked: Fable subagents are off.` | Claude uses another model. Type "fable" to allow it. |
 | `Blocked: Haiku may run at medium at most, this call asks for high.` | Claude sends it again at medium or lower. |
 | `Blocked: the user asked for effort high, this call uses low.` | Claude sends it again at high. |
+| `Blocked: Fable has no maximum here, so it runs at the effort of this session, high. This call uses low.` | Claude sends it again at high. For another effort, type it: "fable low". |
 | `Blocked: forks are off.` | Claude uses a normal subagent. Type "fork" to allow one. |
 | `Blocked: Haiku is routed to Qwen4, and Workflow agents cannot run locally yet.` | Claude uses the Agent tool, or you type "agents on claude". |
 | `Blocked: Haiku is routed to Qwen4, and a local run cannot get its own worktree yet.` | Claude sends it again without a worktree, or does the work itself. |

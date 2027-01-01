@@ -56,6 +56,7 @@ export type MessageKey =
   | 'effortNone'
   | 'effortTooHigh'
   | 'typedEffort'
+  | 'sessionEffort'
   | 'fork'
   | 'workflowLocal'
   | 'localNoWorktree'

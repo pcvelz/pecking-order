@@ -189,6 +189,10 @@ const MESSAGES = {
     'Send it again with effort {max} or lower.',
   ],
   typedEffort: ['Blocked: the user asked for effort {max}, this call uses {asked}.', 'Send it again with effort {max}.'],
+  sessionEffort: [
+    'Blocked: {family} has no maximum here, so it runs at the effort of this session, {max}. This call uses {asked}.',
+    'Send it again with effort {max}.',
+  ],
   fork: ['Blocked: forks are off.', 'Use a normal subagent. Only the user can allow it, by typing "fork".'],
   workflowLocal: [
     'Blocked: {family} is routed to {model}, and Workflow agents cannot run locally yet.',
@@ -229,6 +233,7 @@ const PLACEHOLDERS = {
   effortNone: ['family'],
   effortTooHigh: ['asked', 'family', 'max'],
   typedEffort: ['asked', 'max'],
+  sessionEffort: ['asked', 'family', 'max'],
   fork: [],
   workflowLocal: ['family', 'model'],
   localNoWorktree: ['family', 'model'],

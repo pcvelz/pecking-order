@@ -274,6 +274,33 @@ describe('rule 6: effort none', () => {
     })
   })
 
+  test('typed without a level: exactly the effort of the main agent', () => {
+    const t = { families: ['fable' as const] }
+    const fable = { caller: 'opus' as const, family: 'fable' as const, mainEffort: 'high' as const }
+    expect(run({ ...fable, effort: 'high' }, t)).toEqual({ verdict: 'allow', rule: 'sessionEffort' })
+    for (const effort of ['low', 'medium', 'xhigh'] as Effort[]) {
+      expect(run({ ...fable, effort }, t)).toEqual({
+        verdict: 'block',
+        message: 'sessionEffort',
+        vars: { family: 'Fable', max: 'high', asked: effort },
+      })
+    }
+  })
+
+  test('a typed level goes before the effort of the main agent', () => {
+    const t = { families: ['fable' as const], efforts: { fable: 'medium' as const } }
+    const fable = { caller: 'opus' as const, family: 'fable' as const, mainEffort: 'high' as const }
+    expect(verdict(run({ ...fable, effort: 'medium' }, t))).toBe('allow')
+    expect(verdict(run({ ...fable, effort: 'high' }, t))).toBe('typedEffort')
+  })
+
+  test('a row with a maximum keeps it, whatever the main agent runs at', () => {
+    const t = { families: ['opus' as const] }
+    const opus = { caller: 'opus' as const, family: 'opus' as const, mainEffort: 'high' as const }
+    expect(verdict(run({ ...opus, effort: 'low' }, t))).toBe('allow')
+    expect(verdict(run({ ...opus, effort: 'high' }, t))).toBe('effortTooHigh')
+  })
+
   test('holds at spawn, where effort does not', () => {
     expect(verdict(run({ via: 'spawn', caller: 'opus', family: 'fable' }, {}, null, config(c => (c.profiles.normal.onlyLowerModels = false))))).toBe('effortNone')
     expect(verdict(run({ via: 'spawn', family: 'haiku', effort: 'max' }))).toBe('allow')

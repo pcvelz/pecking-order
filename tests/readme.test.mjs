@@ -76,6 +76,7 @@ const SECOND_LINES = {
   effortNone: 'Use another model. Only the user can allow it, by typing "{family}".',
   effortTooHigh: 'Send it again with effort {max} or lower.',
   typedEffort: 'Send it again with effort {max}.',
+  sessionEffort: 'Send it again with effort {max}.',
   fork: 'Use a normal subagent. Only the user can allow it, by typing "fork".',
   workflowLocal: 'Use the Agent tool instead. Only the user can lift this, by typing "agents on claude".',
   localNoWorktree: 'Send it again without isolation, or do the work yourself.',

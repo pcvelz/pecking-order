@@ -20,6 +20,9 @@ export type Call = {
   target?: string | null
   family: Family | null
   effort: Effort | null
+  // The effort of the session's main agent, also when a subagent makes the call;
+  // null/undefined when it is not known.
+  mainEffort?: Effort | null
   type: string | null
   name: string | null
 }
@@ -231,11 +234,14 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
     }
   }
 
-  // 6. Effort "none": naming the family allows it, up to low.
+  // 6. Effort "none": naming the family allows it. The row has no maximum to go by, so the
+  //    call must run at the effort of the session's main agent; up to low when that is unknown.
   let max = row.effort
+  let own: Effort | null = null
   if (max === 'none') {
     if (!named) return block('effortNone', { family: FAMILY_LABEL[family] })
     max = 'low'
+    own = wrapper ? null : (call.mainEffort ?? null)
   }
 
   // Agents that do not come from the Agent tool are judged on model only.
@@ -247,6 +253,12 @@ export function decide(call: Call, config: Config, sw: SessionSwitch, typed: Typ
   if (call.effort === null) return allow('effortUnknown')
   if (forced !== null) {
     return call.effort === forced ? allow('typedEffort') : block('typedEffort', { max: forced, asked: call.effort })
+  }
+  // A typed level goes first: only the name alone brings in the main agent's effort.
+  if (own !== null) {
+    return call.effort === own
+      ? allow('sessionEffort')
+      : block('sessionEffort', { family: FAMILY_LABEL[family], max: own, asked: call.effort })
   }
 
   // 8. The row's maximum.

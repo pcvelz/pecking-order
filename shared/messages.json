@@ -52,6 +52,10 @@
     "Blocked: the user asked for effort {max}, this call uses {asked}.",
     "Send it again with effort {max}."
   ],
+  "sessionEffort": [
+    "Blocked: {family} has no maximum here, so it runs at the effort of this session, {max}. This call uses {asked}.",
+    "Send it again with effort {max}."
+  ],
   "fork": [
     "Blocked: forks are off.",
     "Use a normal subagent. Only the user can allow it, by typing \"fork\"."

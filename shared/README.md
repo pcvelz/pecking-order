@@ -72,7 +72,7 @@ Placeholders in messages:
 - `{reason}`: what keeps the external provider from being used (`externalNotReady`).
 - `{caller}`: the model of the caller: Haiku, Sonnet, Opus or Fable.
 - `{asked}`: the effort the call has, in lower case.
-- `{max}`: the effort the call may use (`effortTooHigh`) or must use (`typedEffort`), in lower case.
+- `{max}`: the effort the call may use (`effortTooHigh`) or must use (`typedEffort`, `sessionEffort`), in lower case.
 - `{command}`: the command to run.
 - `{resume}`: the session id of the local run. Empty when the model has a `runCommand`; the follow-up line is then left out.
 - `{tool}`: `Bash`, or `PowerShell` on Windows without Git Bash.

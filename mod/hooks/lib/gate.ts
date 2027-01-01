@@ -113,6 +113,7 @@ export async function judge(
     target: model ?? found?.model ?? null,
     family: model ? (familyOf(model) ?? caller) : (found?.model ?? caller),
     effort: effortOf(ask.effort) ?? found?.effort ?? effortOf(loop?.effort),
+    mainEffort: effortOf(main?.effort),
     type: ask.type,
     name: ask.name,
   }

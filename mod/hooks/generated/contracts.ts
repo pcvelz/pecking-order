@@ -130,6 +130,10 @@ export const MESSAGES: Record<MessageKey, string[]> = {
     "Blocked: the user asked for effort {max}, this call uses {asked}.",
     "Send it again with effort {max}."
   ],
+  "sessionEffort": [
+    "Blocked: {family} has no maximum here, so it runs at the effort of this session, {max}. This call uses {asked}.",
+    "Send it again with effort {max}."
+  ],
   "fork": [
     "Blocked: forks are off.",
     "Use a normal subagent. Only the user can allow it, by typing \"fork\"."
@@ -174,7 +178,7 @@ export const HELP: Record<HelpKey, string> = {
   "serverUrl": "The address of your local model server. If it does not respond, subagents sent to it are blocked, unless \"Use Claude when local is offline\" is on.",
   "claudeBox": "The highest effort subagents of this model may use. A call asking for more is blocked, unless you typed the model with that effort, like \"opus medium\".",
   "claudeBoxGrey": "Remembered but not in use: subagents of this model now run on another model. Click the box to switch back to Claude.",
-  "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at low effort at most.",
+  "effortNone": "No subagents on this Claude model. Typing the model's name allows one for that message, at the effort of your session.",
   "localBox": "Runs this model's subagents on this local model. With strict permission settings a local run is close to read-only.",
   "localBoxOn": "Now running this model's subagents. Click again to block it: agents that still know the old command are stopped and told where the work goes.",
   "localBoxBlocked": "Blocked for this row: subagents are not sent to it, and an agent that still knows the old command is stopped and sent on. Click to unblock it.",
